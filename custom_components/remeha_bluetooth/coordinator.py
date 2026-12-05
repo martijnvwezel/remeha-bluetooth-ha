@@ -15,9 +15,18 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import protocol as P
 from .catalog import BY_KEY, DEFAULT_KEYS, Extra
 from .client import AuthError, RemehaData, RemehaSession
-from .const import CONF_EXTRAS, CONF_MODE, CONF_PIN, DOMAIN, MODE_ADVANCED, UPDATE_INTERVAL_S
+from .const import (
+    CONF_EXTRAS,
+    CONF_MODE,
+    CONF_MODEL,
+    CONF_PIN,
+    DOMAIN,
+    MODE_ADVANCED,
+    UPDATE_INTERVAL_S,
+)
 from .pairing import InvalidPin, PairingError, async_ensure_paired
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,12 +60,17 @@ async def async_open_session(
     return client, session
 
 
-def active_extras(entry: ConfigEntry) -> list[Extra]:
-    """Optional datapoints to read: the defaults, or the user's pick in Advanced mode."""
+def active_extras(entry: ConfigEntry, model_code: str | None = None) -> list[Extra]:
+    """Optional datapoints to read: defaults or Advanced picks supported by this model."""
     keys = DEFAULT_KEYS
     if entry.options.get(CONF_MODE) == MODE_ADVANCED:
         keys = entry.options.get(CONF_EXTRAS, DEFAULT_KEYS)
-    return [BY_KEY[k] for k in keys if k in BY_KEY]
+    model = model_code or entry.data.get(CONF_MODEL)
+    return [
+        BY_KEY[k]
+        for k in keys
+        if k in BY_KEY and (not model or model not in BY_KEY[k].unsupported_models)
+    ]
 
 
 class RemehaCoordinator(DataUpdateCoordinator[RemehaData]):
@@ -71,37 +85,55 @@ class RemehaCoordinator(DataUpdateCoordinator[RemehaData]):
         )
         self.address: str = entry.data[CONF_ADDRESS]
         self._pin: str = entry.data[CONF_PIN]
+        self.model_code: str | None = entry.data.get(CONF_MODEL)
         self._client: BleakClient | None = None
         self._session: RemehaSession | None = None
         self._lock = asyncio.Lock()
-        self.extras: list[Extra] = active_extras(entry)
+        self.extras: list[Extra] = active_extras(entry, self.model_code)
+
+    async def _ensure_connected(self) -> RemehaSession:
+        if self._client is None or not self._client.is_connected or self._session is None:
+            await self._close()
+            self._client, self._session = await async_open_session(
+                self.hass, self.address, self._pin
+            )
+            if self._session.device_model and self._session.device_model != self.model_code:
+                self.model_code = self._session.device_model
+                self.extras = active_extras(self.config_entry, self.model_code)
+        return self._session
 
     async def _async_update_data(self) -> RemehaData:
         async with self._lock:
-            try:
-                if self._client is None or not self._client.is_connected:
+            was_connected = self._client is not None and self._client.is_connected
+            for attempt in range(2 if was_connected else 1):
+                try:
+                    session = await self._ensure_connected()
+                    return await session.read_all(self.extras)
+                except InvalidPin as err:
                     await self._close()
-                    self._client, self._session = await async_open_session(
-                        self.hass, self.address, self._pin
-                    )
-                assert self._session is not None
-                return await self._session.read_all(self.extras)
-            except InvalidPin as err:
-                await self._close()
-                raise UpdateFailed("The gateway refused the PIN") from err
-            except (CannotConnect, AuthError, PairingError, Exception) as err:  # noqa: BLE001
-                await self._close()
-                raise UpdateFailed(f"No connection with the heat pump: {err}") from err
+                    raise UpdateFailed("The gateway refused the PIN") from err
+                except (CannotConnect, AuthError, PairingError, Exception) as err:  # noqa: BLE001
+                    await self._close()
+                    if attempt == 0 and was_connected:
+                        _LOGGER.debug("BLE read failed on existing link (%s); reconnecting once", err)
+                        continue
+                    raise UpdateFailed(f"No connection with the heat pump: {err}") from err
+            raise UpdateFailed("No connection with the heat pump")
+
+    async def async_read_detail(
+        self, index: int, sub: int, element: int
+    ) -> P.SingleResponse | None:
+        """Read one object on the open session with SDO abort details (diagnostics)."""
+        async with self._lock:
+            session = await self._ensure_connected()
+            return await session.read_detail(index, sub, element)
 
     async def async_read_raw(self, index: int, sub: int, element: int) -> bytes | None:
         """Read one object on the open session (diagnostics)."""
-        async with self._lock:
-            if self._session is None or self._client is None or not self._client.is_connected:
-                await self._close()
-                self._client, self._session = await async_open_session(
-                    self.hass, self.address, self._pin
-                )
-            return await self._session.read(index, sub, element)
+        resp = await self.async_read_detail(index, sub, element)
+        if resp is None:
+            return None
+        return resp.data
 
     async def _close(self) -> None:
         client, self._client, self._session = self._client, None, None

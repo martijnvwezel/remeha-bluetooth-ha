@@ -1,4 +1,4 @@
-"""Remeha heat pump via the EHC-16 Bluetooth module."""
+"""Remeha heat pump via the built-in Bluetooth module (EHC-07/12/15/16, CU-*)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 from .catalog import BY_KEY
-from .const import DOMAIN
+from .const import CONF_MODEL, DOMAIN
 from .coordinator import RemehaCoordinator
 from .pairing import async_remove_bond
 
@@ -41,18 +41,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         entries = hass.config_entries.async_loaded_entries(DOMAIN)
         if not entries:
             raise HomeAssistantError("No Remeha Bluetooth device set up")
-        data = await entries[0].runtime_data.async_read_raw(
+        resp = await entries[0].runtime_data.async_read_detail(
             index, call.data["sub"], call.data["element"]
         )
-        if data is None:
+        if resp is None:
             raise HomeAssistantError("No answer from the gateway")
-        return {
+        data = resp.data
+        out: ServiceResponse = {
             "hex": data.hex(),
+            "sdo_abort": f"0x{resp.abort_code:08X}" if resp.is_abort and resp.abort_code is not None else None,
             "int16": [
                 int.from_bytes(data[i:i + 2], "little", signed=True)
                 for i in range(0, len(data) - 1, 2)
             ],
         }
+        if not resp.is_abort and len(data) == 4:
+            out["uint32"] = int.from_bytes(data, "little")
+        return out
 
     hass.services.async_register(
         DOMAIN, "read_object", read_object, schema=READ_SCHEMA,
@@ -63,8 +68,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: RemehaConfigEntry) -> bool:
     coordinator = RemehaCoordinator(hass, entry)
-    _remove_unused_entities(hass, entry, {e.key for e in coordinator.extras})
     await coordinator.async_config_entry_first_refresh()
+    if coordinator.model_code and entry.data.get(CONF_MODEL) != coordinator.model_code:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_MODEL: coordinator.model_code}
+        )
+    _remove_unused_entities(hass, entry, {e.key for e in coordinator.extras})
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

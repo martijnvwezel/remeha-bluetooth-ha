@@ -1,6 +1,6 @@
-"""AM012 appliance status and AM014 sub status (GTW-08 tables)."""
+"""Remeha / BDR Thermea OBD status and enum tables."""
 
-# AM012 code -> state key (translated in strings.json)
+# AM012 (0x500F:0) DeviceState -> state key (translated in strings.json)
 STATUS = {
     0: "standby",
     1: "heat_demand",
@@ -30,12 +30,13 @@ STATUS = {
     254: "unknown",
 }
 
-# AM014 code -> English text (shown as-is)
+# AM014 (0x5011:0) DeviceSubStatus -> English text (shown as-is)
 SUBSTATUS = {
     0: "Standby",
     1: "AntiCycling",
     2: "CloseHydraulicValve",
     3: "ClosePump",
+    4: "Waiting for start condition",
     10: "CloseExtGasValve",
     11: "StartToGlueGasValve",
     12: "CloseFlueGasValve",
@@ -49,7 +50,11 @@ SUBSTATUS = {
     20: "Interpurge",
     21: "Generator starting",
     30: "Normal internal setpoint",
+    31: "Limited internal setpoint",
     32: "NormalPowerControl",
+    33: "Gradient level 1 power control",
+    34: "Gradient level 2 power control",
+    35: "Gradient level 3 power control",
     36: "ProtectFlamePwrCtrl",
     37: "StabilizationTime",
     38: "ColdStart",
@@ -60,6 +65,7 @@ SUBSTATUS = {
     43: "StopFanToFlueGVRpm",
     44: "StopFan",
     45: "LimitedPwrOnTflueGas",
+    46: "AutoFillingInstallation",
     47: "AutoFillingTopUp",
     48: "Reduced Set Point",
     49: "Offset adaption",
@@ -94,6 +100,7 @@ SUBSTATUS = {
     91: "Low tariff",
     92: "PV with HP",
     93: "PV HP and backup",
+    94: "BL Smart Grid",
     95: "WaitingForWaterpress",
     96: "NoProducerAvailable",
     97: "Increased min power",
@@ -109,7 +116,48 @@ SUBSTATUS = {
     200: "Initialising Done",
     201: "Initialising Csu",
     202: "Init identifiers",
+    203: "Init BL parameter",
     204: "Init safety unit",
     205: "Init blocking",
     254: "StateUnknown",
+    255: "Safety unit out of resets",
+}
+
+# AM037 (0x5028:0) CH_DHW
+THREE_WAY_VALVE = {
+    0: "ch",
+    1: "dhw",
+    2: "none",
+}
+
+# AM091 (0x50A7:0) SeasonMode
+SEASON_MODE = {
+    0: "winter",
+    1: "frost_protection",
+    2: "summer_neutral",
+    3: "summer",
+}
+
+# 0x434A:0 / CM200 (0x541D:1) currentHeatingMode
+HEATING_MODE = {
+    0: "standby",
+    1: "heating",
+    2: "cooling",
+}
+
+# CM120 (0x5410:1) ModeZoneWorking
+ZONE_MODE = {
+    0: "scheduling",
+    1: "manual",
+    2: "antifrost",
+    3: "temporary",
+    4: "external",
+}
+
+# CM130 (0x5413:1) ZoneCurrentActivity
+ZONE_ACTIVITY = {
+    0: "antifrost",
+    1: "reduced",
+    2: "comfort",
+    3: "antilegionella",
 }

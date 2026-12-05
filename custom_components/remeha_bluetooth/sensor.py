@@ -106,11 +106,13 @@ SENSORS: tuple[SensorEntityDescription, ...] = (
 
 
 def _extra_description(e: Extra) -> SensorEntityDescription:
+    options = sorted(set(e.enum_map.values()) | {"unknown"}) if e.enum_map else None
     return SensorEntityDescription(
         key=e.key, translation_key=e.key,
         native_unit_of_measurement=e.unit,
         device_class=SensorDeviceClass(e.device_class) if e.device_class else None,
         state_class=SensorStateClass(e.state_class) if e.state_class else None,
+        options=options,
         suggested_display_precision=e.precision,
         entity_category=EntityCategory.DIAGNOSTIC if e.diagnostic else None,
     )

@@ -6,13 +6,13 @@
 [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=martijnvwezel&repository=remeha-bluetooth-ha&category=integration)
 
 Read your Remeha heat pump (Confida, Elga Ace, Eria, R290 ...) in Home Assistant
-through the Bluetooth module (EHC-16) that is already in the heat pump.
+through the Bluetooth module (`EHC-07`, `EHC-16`, ...) that is already in the heat pump.
 No cloud, no account, no extra hardware. You only need the **6-digit PIN** on the
 sticker of the Bluetooth module.
 
 You get: **what it is doing right now** (heating, hot water, standby, defrost ...), **COP** (now and average since installation), outdoor / flow / return / hot water temperatures, water pressure,
 **electrical power** + **heat output** right now (kW), and **electricity used** + **heat delivered**
-(kWh, works in the Energy dashboard). Want more? Switch to **Advanced** and tick from ~50 datapoints.
+(kWh, works in the Energy dashboard). Want more? Switch to **Advanced** and tick from ~55 datapoints.
 
 <img src="docs/sensors.png" width="320" alt="Heat pump sensors in Home Assistant">
 
@@ -28,7 +28,7 @@ You get: **what it is doing right now** (heating, hot water, standby, defrost ..
      (or HACS → ⋮ → *Custom repositories* → the link above, type *Integration*), then *Download*.
 3. Restart Home Assistant.
 4. Settings → Devices & services. Your heat pump shows up under **Discovered**
-   (named `EHC-16_...`). Click **Add**.
+   (named `EHC-07_...`, `EHC-16_...`, etc.). Click **Add**.
 5. Type the PIN from the sticker → **Submit**. Wait up to a minute. Done:
    a device **Heat pump** with sensors like `sensor.heat_pump_cop`.
 
@@ -57,27 +57,28 @@ heat delivered ÷ electricity used = your average COP (also shown as *Average CO
 Settings → Devices & services → **Remeha Bluetooth** → ⚙️ (Configure):
 
 - **Simple** (default): the standard set above. Enough for most people.
-- **Advanced**: a list of all known datapoints with the code from the Remeha app.
+- **Advanced**: a list of all supported datapoints for your controller with the code from the Remeha app.
   Tick what you want, for example compressor frequency and current, compressor running,
   defrosting, pump speed, water flow, room temperature, compressor/refrigerant
-  temperatures, operating hours and starts, defrost cycles, seasonal efficiency
-  (AC083) and the heating curve settings (read only).
+  temperatures, operating hours and starts, hybrid COP threshold, backup energy,
+  seasonal efficiency and the heating curve settings (read only).
 
 <img src="docs/options-mode.png" width="320" alt="Choose Simple or Advanced"> <img src="docs/options-advanced.png" width="320" alt="Advanced: tick the datapoints you want">
 
-Every ticked item adds one short Bluetooth read every 30 s. Items you untick
+Datapoints are read in batches over Bluetooth every 30 s. Items you untick
 are removed from Home Assistant. The list lives in
 [`catalog.py`](custom_components/remeha_bluetooth/catalog.py). To add one, add a line there and
 run `python3 tools/gen_translations.py`.
 
-Thanks to [esphome-remeha-confida](https://github.com/mcc-tweakers/esphome-remeha-confida),
-which confirmed several object indices.
+Thanks to [esphome-remeha-confida](https://github.com/mcc-tweakers/esphome-remeha-confida)
+and [esphome-bdr-ble](https://github.com/d-lebed/esphome-bdr-ble) for documenting
+the protocol and object indices.
 
 ## Nederlands, kort
 
 Zet Home Assistant (met Bluetooth) in de buurt van de warmtepomp, installeer deze
 integratie via *Instellingen → Marketplace → Toevoegen via link* (of HACS op oudere versies), herstart, en klik bij *Instellingen → Apparaten & diensten*
-op **Toevoegen** bij `EHC-16_...`. Vul de 6-cijferige pincode van de sticker in. Klaar.
+op **Toevoegen** bij `EHC-07_...` / `EHC-16_...`. Vul de 6-cijferige pincode van de sticker in. Klaar.
 
 Stroomverbruik volgen: *Energie-instellingen → Individuele apparaten → Apparaat toevoegen*
 → kies **Heat pump Electricity used total**.
@@ -106,11 +107,11 @@ Handy for automations, like "notify when it starts making hot water".
 ## How it works
 
 See [`spec_folder/SPEC.md`](spec_folder/SPEC.md). In short: BLE bonding with the PIN,
-two fixed challenge/response handshakes, then reading the monitoring block every 30 s.
+two fixed challenge/response handshakes, then batched `GetList` (`0x08`) reads of
+standard CANopen objects every 30 s.
 
-Values beyond the first few temperatures are verified on a Confida; other models may
-put some values at other positions. Please open an issue with a screenshot of the
-Remeha app if a value looks wrong.
+Verified live on a Confida (`EHC-16`) and an Elga Ace (`EHC-07`). Please open an issue
+if a value looks wrong on another model.
 
 ## Development
 

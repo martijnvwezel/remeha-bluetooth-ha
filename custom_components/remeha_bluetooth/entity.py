@@ -6,8 +6,15 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_SERIAL, DOMAIN
+from .const import CONF_MODEL, CONF_SERIAL, DOMAIN, MODEL_NAMES
 from .coordinator import RemehaCoordinator
+
+
+def _device_model(coordinator: RemehaCoordinator) -> str:
+    code = coordinator.model_code or coordinator.config_entry.data.get(CONF_MODEL)
+    if not code:
+        return "Remeha Bluetooth module"
+    return MODEL_NAMES.get(code, f"{code} Bluetooth module")
 
 
 class RemehaEntity(CoordinatorEntity[RemehaCoordinator]):
@@ -22,7 +29,7 @@ class RemehaEntity(CoordinatorEntity[RemehaCoordinator]):
             identifiers={(DOMAIN, address)},
             connections={(CONNECTION_BLUETOOTH, address)},
             manufacturer="Remeha",
-            model="EHC-16 Bluetooth module",
+            model=_device_model(coordinator),
             serial_number=coordinator.config_entry.data.get(CONF_SERIAL),
             translation_key="heat_pump",
         )

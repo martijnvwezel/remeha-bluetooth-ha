@@ -215,10 +215,10 @@
         "name": "Pump starts"
       },
       "backup_heater_hours": {
-        "name": "Backup heater hours"
+        "name": "Backup hours"
       },
       "backup_heater_starts": {
-        "name": "Backup heater starts"
+        "name": "Backup starts"
       },
       "defrost_cycles": {
         "name": "Defrost cycles"
@@ -237,6 +237,88 @@
       },
       "low_pressure_warning": {
         "name": "Low water pressure warning"
+      },
+      "backup_power": {
+        "name": "Backup boiler output power"
+      },
+      "control_temperature": {
+        "name": "Control temperature"
+      },
+      "condenser_temperature": {
+        "name": "Condenser temperature"
+      },
+      "cop_threshold": {
+        "name": "Hybrid COP threshold"
+      },
+      "three_way_valve": {
+        "name": "3-way valve",
+        "state": {
+          "ch": "Heating (CH)",
+          "dhw": "Hot water (DHW)",
+          "none": "None",
+          "unknown": "Unknown"
+        }
+      },
+      "season_mode": {
+        "name": "Season mode",
+        "state": {
+          "winter": "Winter",
+          "frost_protection": "Frost protection",
+          "summer_neutral": "Summer neutral",
+          "summer": "Summer",
+          "unknown": "Unknown"
+        }
+      },
+      "odu_operating_mode": {
+        "name": "Outdoor unit operating mode",
+        "state": {
+          "standby": "Standby",
+          "heating": "Heating",
+          "cooling": "Cooling",
+          "unknown": "Unknown"
+        }
+      },
+      "zone_mode": {
+        "name": "Zone mode",
+        "state": {
+          "scheduling": "Schedule",
+          "manual": "Manual",
+          "antifrost": "Frost protection",
+          "temporary": "Temporary",
+          "external": "External",
+          "unknown": "Unknown"
+        }
+      },
+      "zone_activity": {
+        "name": "Zone activity",
+        "state": {
+          "antifrost": "Frost protection",
+          "reduced": "Reduced",
+          "comfort": "Comfort",
+          "antilegionella": "Anti-legionella",
+          "unknown": "Unknown"
+        }
+      },
+      "zone_heating_mode": {
+        "name": "Zone heating mode",
+        "state": {
+          "standby": "Standby",
+          "heating": "Heating",
+          "cooling": "Cooling",
+          "unknown": "Unknown"
+        }
+      },
+      "energy_consumed_backup": {
+        "name": "Backup energy used"
+      },
+      "energy_delivered_backup": {
+        "name": "Backup heat delivered"
+      },
+      "energy_consumed_standby": {
+        "name": "Standby electricity used"
+      },
+      "cooling_hours": {
+        "name": "Cooling hours"
       }
     },
     "binary_sensor": {
@@ -260,6 +342,12 @@
       },
       "heating_enabled": {
         "name": "Heating enabled"
+      },
+      "backup_1_active": {
+        "name": "Backup stage 1 active"
+      },
+      "backup_2_active": {
+        "name": "Backup stage 2 active"
       }
     }
   },
@@ -299,7 +387,7 @@
       },
       "advanced": {
         "title": "Choose datapoints",
-        "description": "Tick what you want to see. Every extra item is one more Bluetooth read every 30 seconds. The code in brackets is the parameter code from the Remeha app.",
+        "description": "Tick what you want to see. Datapoints are read in batches over Bluetooth every 30 seconds. The code in brackets is the parameter code from the Remeha app.",
         "data": {
           "extras": "Datapoints"
         }
@@ -316,10 +404,11 @@
     "extras": {
       "options": {
         "electric_power": "Electrical power (HM161)",
-        "heat_output": "Heat output (HM160)",
+        "heat_output": "Heat output (AM047 / HM160)",
         "compressor_frequency": "Compressor frequency",
         "compressor_current": "Compressor current (HM062)",
         "odu_modulation": "Outdoor unit modulation",
+        "backup_power": "Backup boiler output power (HM040)",
         "supply_voltage": "Outdoor unit supply voltage (HM096)",
         "water_flow": "Water flow (AM056)",
         "odu_water_flow": "Outdoor unit water flow (HM110)",
@@ -328,8 +417,10 @@
         "hp_flow_setpoint": "Heat pump flow setpoint (HM003)",
         "hp_return_temperature": "Heat pump return temperature (HM002)",
         "average_flow_temperature": "Average flow temperature (HM020)",
+        "control_temperature": "Control temperature (AM040)",
         "odu_flow_temperature": "Outdoor unit flow temperature (HM185)",
         "odu_air_temperature": "Outdoor unit air temperature (HM098)",
+        "condenser_temperature": "Condenser temperature",
         "evaporator_temperature": "Evaporator temperature",
         "suction_temperature": "Compressor suction temperature",
         "discharge_temperature": "Compressor discharge temperature",
@@ -338,19 +429,30 @@
         "room_temperature": "Room temperature (CM030)",
         "room_setpoint": "Room setpoint (CM190)",
         "calculated_room_setpoint": "Calculated room setpoint (CM280)",
+        "cop_threshold": "Hybrid COP threshold (HM032)",
         "fan_speed": "Outdoor fan speed",
         "eev_opening": "Expansion valve opening",
-        "seasonal_efficiency": "Seasonal efficiency (AC083)",
-        "energy_consumed_cooling": "Electricity used cooling (AC089)",
-        "energy_delivered_cooling": "Cooling delivered",
+        "seasonal_efficiency": "Seasonal efficiency (AC013 / AC083)",
+        "three_way_valve": "3-way valve (AM037)",
+        "season_mode": "Season mode (AM091)",
+        "odu_operating_mode": "Outdoor unit operating mode",
+        "zone_mode": "Zone mode (CM120)",
+        "zone_activity": "Zone activity (CM130)",
+        "zone_heating_mode": "Zone heating mode (CM200)",
+        "energy_consumed_cooling": "Electricity used cooling (AC007 / AC093)",
+        "energy_delivered_cooling": "Cooling delivered (AC010)",
+        "energy_consumed_backup": "Backup energy used (AC018)",
+        "energy_delivered_backup": "Backup heat delivered (AC019)",
+        "energy_consumed_standby": "Standby electricity used (AC032)",
         "compressor_hours": "Compressor hours (PC003)",
         "compressor_starts": "Compressor starts (PC002)",
         "heating_hours": "Heating hours (PC000)",
-        "power_on_hours": "Power-on hours",
-        "pump_hours": "Pump hours",
-        "pump_starts": "Pump starts",
-        "backup_heater_hours": "Backup heater hours",
-        "backup_heater_starts": "Backup heater starts",
+        "cooling_hours": "Cooling hours (PC005)",
+        "power_on_hours": "Power-on hours (AC001)",
+        "pump_hours": "Pump hours (AC026)",
+        "pump_starts": "Pump starts (AC027)",
+        "backup_heater_hours": "Backup hours (AC028)",
+        "backup_heater_starts": "Backup starts (AC030)",
         "defrost_cycles": "Defrost cycles (HC011)",
         "defrost_duration": "Defrost duration (HC010)",
         "heating_curve_slope": "Heating curve slope (CP230)",
@@ -361,6 +463,8 @@
         "compressor_requested": "Compressor requested (HM030)",
         "pump_running": "Pump running (AM015)",
         "defrosting": "Defrosting (HM009)",
+        "backup_1_active": "Backup stage 1 active (HM012)",
+        "backup_2_active": "Backup stage 2 active (HM013)",
         "heat_pump_error": "Heat pump error (HM007)",
         "frost_protection": "Frost protection",
         "heating_enabled": "Heating enabled"

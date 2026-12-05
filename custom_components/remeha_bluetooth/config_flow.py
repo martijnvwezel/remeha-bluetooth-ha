@@ -1,4 +1,4 @@
-"""Setup: pick the EHC-16 module, type the PIN from its sticker, done."""
+"""Setup: pick the Remeha Bluetooth module (EHC-*/CU-*), type the PIN, done."""
 
 from __future__ import annotations
 
@@ -25,17 +25,19 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
+from .catalog import DEFAULT_KEYS, extras_for_model
 from .client import AuthError
-from .catalog import DEFAULT_KEYS, EXTRAS
 from .const import (
+    BDR_MANUFACTURER_ID,
     CONF_EXTRAS,
     CONF_MODE,
+    CONF_MODEL,
     CONF_PIN,
     CONF_SERIAL,
     DOMAIN,
     MODE_ADVANCED,
     MODE_SIMPLE,
-    NAME_PREFIX,
+    NAME_PREFIXES,
 )
 from .coordinator import CannotConnect, async_open_session
 from .pairing import InvalidPin, PairingError
@@ -49,6 +51,14 @@ def _clean_pin(pin: str) -> str:
     return "".join(c for c in pin if c.isdigit())
 
 
+def _is_remeha_device(info: BluetoothServiceInfoBleak) -> bool:
+    name = info.name or ""
+    if name.startswith(NAME_PREFIXES):
+        return True
+    mfr = info.manufacturer_data or {}
+    return BDR_MANUFACTURER_ID in mfr and mfr[BDR_MANUFACTURER_ID].startswith(b"R")
+
+
 class RemehaConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
@@ -60,6 +70,7 @@ class RemehaConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._address: str | None = None
         self._name: str | None = None
+        self._model: str | None = None
         self._found: dict[str, str] = {}
 
     async def _try_pin(self, pin: str) -> str | None:
@@ -71,6 +82,8 @@ class RemehaConfigFlow(ConfigFlow, domain=DOMAIN):
             client, session = await async_open_session(self.hass, self._address, pin)
             try:
                 await session.read_all()
+                if session.device_model:
+                    self._model = session.device_model
             finally:
                 await client.disconnect()
         except InvalidPin:
@@ -110,7 +123,7 @@ class RemehaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         configured = self._async_current_ids(include_ignore=False)
         for info in async_discovered_service_info(self.hass, connectable=True):
-            if (info.name or "").startswith(NAME_PREFIX) and info.address not in configured:
+            if _is_remeha_device(info) and info.address not in configured:
                 self._found[info.address] = f"{info.name} ({info.address})"
         if not self._found:
             return self.async_abort(reason="no_devices_found")
@@ -126,12 +139,18 @@ class RemehaConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             pin = _clean_pin(user_input[CONF_PIN])
             if (err := await self._try_pin(pin)) is None:
-                name = self._name or ""
-                serial = name.split("_", 1)[1] if "_" in name else None
-                return self.async_create_entry(
-                    title="Heat pump",
-                    data={CONF_ADDRESS: self._address, CONF_PIN: pin, CONF_SERIAL: serial},
-                )
+                name = (self._name or "").split(" (", 1)[0]
+                parts = name.split("_", 1)
+                model = self._model or (parts[0] if len(parts) == 2 else None)
+                serial = parts[1] if len(parts) == 2 else None
+                data: dict[str, Any] = {
+                    CONF_ADDRESS: self._address,
+                    CONF_PIN: pin,
+                    CONF_SERIAL: serial,
+                }
+                if model:
+                    data[CONF_MODEL] = model
+                return self.async_create_entry(title="Heat pump", data=data)
             errors["base"] = err
         return self.async_show_form(
             step_id="pin",
@@ -170,12 +189,16 @@ class RemehaOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(
                 data={CONF_MODE: MODE_ADVANCED, CONF_EXTRAS: user_input[CONF_EXTRAS]}
             )
-        chosen = self.config_entry.options.get(CONF_EXTRAS, DEFAULT_KEYS)
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        model = (getattr(runtime, "model_code", None) if runtime else None) or self.config_entry.data.get(CONF_MODEL)
+        available = [e.key for e in extras_for_model(model)]
+        available_set = set(available)
+        chosen = [k for k in self.config_entry.options.get(CONF_EXTRAS, DEFAULT_KEYS) if k in available_set]
         return self.async_show_form(
             step_id="advanced",
             data_schema=vol.Schema({
                 vol.Optional(CONF_EXTRAS, default=chosen): SelectSelector(SelectSelectorConfig(
-                    options=[e.key for e in EXTRAS],
+                    options=available,
                     translation_key=CONF_EXTRAS,
                     multiple=True,
                     mode=SelectSelectorMode.LIST,

@@ -215,10 +215,10 @@
         "name": "Starts pomp"
       },
       "backup_heater_hours": {
-        "name": "Uren elektrisch element"
+        "name": "Uren bijverwarming"
       },
       "backup_heater_starts": {
-        "name": "Starts elektrisch element"
+        "name": "Starts bijverwarming"
       },
       "defrost_cycles": {
         "name": "Aantal ontdooicycli"
@@ -237,6 +237,88 @@
       },
       "low_pressure_warning": {
         "name": "Waarschuwing lage waterdruk"
+      },
+      "backup_power": {
+        "name": "Vermogen bijverwarming"
+      },
+      "control_temperature": {
+        "name": "Regeltemperatuur"
+      },
+      "condenser_temperature": {
+        "name": "Condensortemperatuur"
+      },
+      "cop_threshold": {
+        "name": "COP-drempel hybride"
+      },
+      "three_way_valve": {
+        "name": "Driewegklep",
+        "state": {
+          "ch": "Verwarmen (CV)",
+          "dhw": "Warm water (SWW)",
+          "none": "Geen",
+          "unknown": "Onbekend"
+        }
+      },
+      "season_mode": {
+        "name": "Seizoensmodus",
+        "state": {
+          "winter": "Winter",
+          "frost_protection": "Vorstbeveiliging",
+          "summer_neutral": "Zomer neutraal",
+          "summer": "Zomer",
+          "unknown": "Onbekend"
+        }
+      },
+      "odu_operating_mode": {
+        "name": "Bedrijfsmodus buitenunit",
+        "state": {
+          "standby": "Stand-by",
+          "heating": "Verwarmen",
+          "cooling": "Koelen",
+          "unknown": "Onbekend"
+        }
+      },
+      "zone_mode": {
+        "name": "Zonemodus",
+        "state": {
+          "scheduling": "Klokprogramma",
+          "manual": "Handmatig",
+          "antifrost": "Vorstbeveiliging",
+          "temporary": "Tijdelijk",
+          "external": "Extern",
+          "unknown": "Onbekend"
+        }
+      },
+      "zone_activity": {
+        "name": "Zone-activiteit",
+        "state": {
+          "antifrost": "Vorstbeveiliging",
+          "reduced": "Verlaagd",
+          "comfort": "Comfort",
+          "antilegionella": "Anti-legionella",
+          "unknown": "Onbekend"
+        }
+      },
+      "zone_heating_mode": {
+        "name": "Verwarmingsmodus zone",
+        "state": {
+          "standby": "Stand-by",
+          "heating": "Verwarmen",
+          "cooling": "Koelen",
+          "unknown": "Onbekend"
+        }
+      },
+      "energy_consumed_backup": {
+        "name": "Energieverbruik bijverwarming"
+      },
+      "energy_delivered_backup": {
+        "name": "Warmte geleverd bijverwarming"
+      },
+      "energy_consumed_standby": {
+        "name": "Stand-by stroomverbruik"
+      },
+      "cooling_hours": {
+        "name": "Uren koelen"
       }
     },
     "binary_sensor": {
@@ -260,6 +342,12 @@
       },
       "heating_enabled": {
         "name": "Verwarmen ingeschakeld"
+      },
+      "backup_1_active": {
+        "name": "Bijverwarming trap 1 aan"
+      },
+      "backup_2_active": {
+        "name": "Bijverwarming trap 2 aan"
       }
     }
   },
@@ -299,7 +387,7 @@
       },
       "advanced": {
         "title": "Kies datapunten",
-        "description": "Vink aan wat je wilt zien. Elk extra item is één Bluetooth-uitlezing extra per 30 seconden. De code tussen haakjes is de parametercode uit de Remeha-app.",
+        "description": "Vink aan wat je wilt zien. Datapunten worden gebundeld per 30 seconden over Bluetooth uitgelezen. De code tussen haakjes is de parametercode uit de Remeha-app.",
         "data": {
           "extras": "Datapunten"
         }
@@ -316,10 +404,11 @@
     "extras": {
       "options": {
         "electric_power": "Elektrisch vermogen (HM161)",
-        "heat_output": "Warmte-afgifte (HM160)",
+        "heat_output": "Warmte-afgifte (AM047 / HM160)",
         "compressor_frequency": "Compressorfrequentie",
         "compressor_current": "Stroom compressor (HM062)",
         "odu_modulation": "Modulatie buitenunit",
+        "backup_power": "Vermogen bijverwarming (HM040)",
         "supply_voltage": "Voedingsspanning buitenunit (HM096)",
         "water_flow": "Waterdebiet (AM056)",
         "odu_water_flow": "Waterdebiet buitenunit (HM110)",
@@ -328,8 +417,10 @@
         "hp_flow_setpoint": "Setpunt aanvoer warmtepomp (HM003)",
         "hp_return_temperature": "Retourtemperatuur warmtepomp (HM002)",
         "average_flow_temperature": "Gemiddelde aanvoertemperatuur (HM020)",
+        "control_temperature": "Regeltemperatuur (AM040)",
         "odu_flow_temperature": "Aanvoertemperatuur buitenunit (HM185)",
         "odu_air_temperature": "Luchttemperatuur buitenunit (HM098)",
+        "condenser_temperature": "Condensortemperatuur",
         "evaporator_temperature": "Verdampertemperatuur",
         "suction_temperature": "Zuiggastemperatuur compressor",
         "discharge_temperature": "Persgastemperatuur compressor",
@@ -338,19 +429,30 @@
         "room_temperature": "Kamertemperatuur (CM030)",
         "room_setpoint": "Gewenste kamertemperatuur (CM190)",
         "calculated_room_setpoint": "Berekende kamertemperatuur (CM280)",
+        "cop_threshold": "COP-drempel hybride (HM032)",
         "fan_speed": "Ventilatortoerental buitenunit",
         "eev_opening": "Opening expansieventiel",
-        "seasonal_efficiency": "Seizoensrendement (AC083)",
-        "energy_consumed_cooling": "Stroomverbruik koelen (AC089)",
-        "energy_delivered_cooling": "Koeling geleverd",
+        "seasonal_efficiency": "Seizoensrendement (AC013 / AC083)",
+        "three_way_valve": "Driewegklep (AM037)",
+        "season_mode": "Seizoensmodus (AM091)",
+        "odu_operating_mode": "Bedrijfsmodus buitenunit",
+        "zone_mode": "Zonemodus (CM120)",
+        "zone_activity": "Zone-activiteit (CM130)",
+        "zone_heating_mode": "Verwarmingsmodus zone (CM200)",
+        "energy_consumed_cooling": "Stroomverbruik koelen (AC007 / AC093)",
+        "energy_delivered_cooling": "Koeling geleverd (AC010)",
+        "energy_consumed_backup": "Energieverbruik bijverwarming (AC018)",
+        "energy_delivered_backup": "Warmte geleverd bijverwarming (AC019)",
+        "energy_consumed_standby": "Stand-by stroomverbruik (AC032)",
         "compressor_hours": "Draaiuren compressor (PC003)",
         "compressor_starts": "Starts compressor (PC002)",
         "heating_hours": "Uren verwarmen (PC000)",
-        "power_on_hours": "Uren aan",
-        "pump_hours": "Draaiuren pomp",
-        "pump_starts": "Starts pomp",
-        "backup_heater_hours": "Uren elektrisch element",
-        "backup_heater_starts": "Starts elektrisch element",
+        "cooling_hours": "Uren koelen (PC005)",
+        "power_on_hours": "Uren aan (AC001)",
+        "pump_hours": "Draaiuren pomp (AC026)",
+        "pump_starts": "Starts pomp (AC027)",
+        "backup_heater_hours": "Uren bijverwarming (AC028)",
+        "backup_heater_starts": "Starts bijverwarming (AC030)",
         "defrost_cycles": "Aantal ontdooicycli (HC011)",
         "defrost_duration": "Ontdooiduur (HC010)",
         "heating_curve_slope": "Stooklijn helling (CP230)",
@@ -361,6 +463,8 @@
         "compressor_requested": "Compressor gevraagd (HM030)",
         "pump_running": "Pomp aan (AM015)",
         "defrosting": "Ontdooien (HM009)",
+        "backup_1_active": "Bijverwarming trap 1 aan (HM012)",
+        "backup_2_active": "Bijverwarming trap 2 aan (HM013)",
         "heat_pump_error": "Storing warmtepomp (HM007)",
         "frost_protection": "Vorstbeveiliging",
         "heating_enabled": "Verwarmen ingeschakeld"

@@ -1,22 +1,58 @@
-"""Remeha EHC-16 BLE "STL" protocol: frames, CRC, TEA handshake, reassembly.
+"""Remeha / BDR Thermea BLE DirectChannel protocol.
 
-Pure Python, no Home Assistant or bleak imports, so it can be tested anywhere.
-See spec_folder/SPEC.md in the repository for the full description.
+Pure Python, no Home Assistant or bleak imports.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 START = 0xFF
+CHANNEL_CAN = 0x01
 FUNC_READ = 0x02
+
+OP_READ_REQ = 0x00
+OP_READ_RESP = 0x01
+OP_READ_ERROR = 0x02
+OP_GET_LIST_REQ = 0x08
+OP_GET_LIST_RESP = 0x09
+
+MAX_BLE_CHUNK = 19  # 1 seq byte + 19 payload bytes (MTU 23)
+MAX_RX_FRAME_LEN = 4096
+
+PERMANENT_SDO_ABORTS = frozenset({
+    0x06020000,  # object does not exist
+    0x06090011,  # sub-index does not exist
+    0x06010000,  # unsupported access
+    0x06010001,  # write-only
+})
+
+GETLIST_INCOMPATIBLE_ABORTS = frozenset({
+    0x06040043,
+    0x06070010,
+})
 
 _M = 0xFFFFFFFF
 _K = 0x15EFA43F
 _DELTA = 0x9E3779B9
 AUTH_LEVEL = 4
 
-# Fixed handshake frames (identical every session).
 HS_OPEN = bytes.fromhex("ff0102010002000323d6")
 HS_FINISH = bytes.fromhex("ff01020100000003ff582a00e544")
+
+
+@dataclass(frozen=True)
+class SingleResponse:
+    op: int
+    node: int
+    index: int
+    sub: int
+    data: bytes
+    abort_code: int | None = None
+
+    @property
+    def is_abort(self) -> bool:
+        return self.op == OP_READ_ERROR
 
 
 def crc16_modbus(data: bytes) -> int:
@@ -29,18 +65,53 @@ def crc16_modbus(data: bytes) -> int:
     return crc & 0xFFFF
 
 
-def _frame(body: bytes) -> bytes:
+def wrap_frame(body: bytes) -> bytes:
+    """Append big-endian CRC-16/MODBUS to a frame body."""
     crc = crc16_modbus(body)
-    return bytes([START]) + body + bytes([(crc >> 8) & 0xFF, crc & 0xFF])
+    return body + bytes([(crc >> 8) & 0xFF, crc & 0xFF])
+
+
+def segment_frame(frame: bytes, chunk_size: int = MAX_BLE_CHUNK) -> list[bytes]:
+    """Split a frame into <=20-byte BLE packets (seq 0x00.., final 0xFF)."""
+    if not frame:
+        return []
+    chunks = [frame[i:i + chunk_size] for i in range(0, len(frame), chunk_size)]
+    last = len(chunks) - 1
+    return [
+        bytes([START if i == last else (i & 0xFF)]) + chunk
+        for i, chunk in enumerate(chunks)
+    ]
+
+
+def _frame(body: bytes) -> bytes:
+    return bytes([START]) + wrap_frame(body)
 
 
 def build_read(index: int, sub: int = 0, element: int = 1) -> bytes:
-    """Read request for object index/sub (array element)."""
-    body = bytes(
-        [0x01, FUNC_READ, 0, 0, 0, 0, 0, element & 0xFF,
-         (index >> 8) & 0xFF, index & 0xFF, sub & 0xFF]
-    )
+    """Single-object read request (op 0x00)."""
+    body = bytes([
+        CHANNEL_CAN, FUNC_READ, 0x00, 0x00, 0x00, OP_READ_REQ, 0x00,
+        element & 0xFF, (index >> 8) & 0xFF, index & 0xFF, sub & 0xFF,
+    ])
     return _frame(body)
+
+
+def build_get_list(items: list[tuple[int, int, int]]) -> list[bytes]:
+    """Segmented GetListRequest (op 0x08) for up to 100 (node, index, sub) tuples."""
+    if not items or len(items) > 100:
+        raise ValueError(f"GetList item count must be 1..100, got {len(items)}")
+    body = bytearray([
+        CHANNEL_CAN, FUNC_READ, 0x00, 0x00, 0x00, OP_GET_LIST_REQ, 0x00, len(items),
+    ])
+    for node, index, sub in items:
+        body.extend((
+            0x00,
+            node & 0xFF,
+            (index >> 8) & 0xFF,
+            index & 0xFF,
+            sub & 0xFF,
+        ))
+    return segment_frame(wrap_frame(bytes(body)))
 
 
 def tea(challenge8: bytes, endian: str, level: int = AUTH_LEVEL) -> bytes:
@@ -79,51 +150,153 @@ def stl_challenge(pkt: bytes) -> bytes | None:
 
 
 class Reassembler:
-    """Collect fragmented notifications into (header, data)."""
+    """Reassemble fragmented notifications and check CRC-16/MODBUS."""
 
     def __init__(self) -> None:
-        self._frames: dict[int, bytes] = {}
+        self._buf = bytearray()
+        self._expected = 0
 
     def reset(self) -> None:
-        self._frames.clear()
+        self._buf.clear()
+        self._expected = 0
 
-    def feed(self, pkt: bytes) -> tuple[bytes, bytes] | None:
-        if not pkt:
+    def feed(self, pkt: bytes) -> bytes | None:
+        if len(pkt) < 2:
             return None
-        if pkt[0] == START:
-            if self._frames:
-                ordered = b"".join(self._frames[i] for i in sorted(self._frames))
-                self._frames.clear()
-                return ordered[:11], ordered[11:]
-            body = pkt[1:]
-            if len(body) < 13:
-                return body, b""
-            return body[:11], body[11:-2]
-        self._frames[pkt[0]] = pkt[1:]
+        seg, chunk = pkt[0], pkt[1:]
+
+        if seg == 0x00:
+            self._buf = bytearray(chunk)
+            self._expected = 1
+            return None
+
+        if seg < START:
+            if (
+                self._expected > 0
+                and seg == self._expected
+                and len(self._buf) + len(chunk) <= MAX_RX_FRAME_LEN
+            ):
+                self._buf.extend(chunk)
+                self._expected += 1
+            else:
+                self.reset()
+            return None
+
+        if self._expected > 0:
+            if len(self._buf) + len(chunk) > MAX_RX_FRAME_LEN:
+                self.reset()
+                return None
+            self._buf.extend(chunk)
+            frame = bytes(self._buf)
+            self.reset()
+        else:
+            frame = chunk
+
+        if len(frame) < 4 or frame[0] != CHANNEL_CAN:
+            return None
+        if int.from_bytes(frame[-2:], "big") != crc16_modbus(frame[:-2]):
+            return None
+        return frame[:-2]
+
+
+def parse_single_response(body: bytes) -> SingleResponse | None:
+    """Parse a single-read response (op 0x01 or 0x02)."""
+    if len(body) < 11 or body[0] != CHANNEL_CAN or body[1] != FUNC_READ:
+        return None
+    if body[4] != 0x00 or body[5] not in (OP_READ_RESP, OP_READ_ERROR):
+        return None
+    op = body[5]
+    data = body[11:]
+    abort_code = (
+        int.from_bytes(data[:4], "little") if op == OP_READ_ERROR and len(data) >= 4
+        else (0 if op == OP_READ_ERROR else None)
+    )
+    return SingleResponse(
+        op=op,
+        node=body[7],
+        index=int.from_bytes(body[8:10], "big"),
+        sub=body[10],
+        data=data,
+        abort_code=abort_code,
+    )
+
+
+def parse_get_list_response(
+    body: bytes,
+    requested: set[tuple[int, int, int]] | None = None,
+) -> tuple[dict[tuple[int, int, int], bytes], dict[tuple[int, int, int], int]] | None:
+    """Parse a GetListResponse (op 0x09) into (values, aborts) keyed by (node, index, sub)."""
+    if len(body) < 8 or body[0] != CHANNEL_CAN or body[1] != FUNC_READ:
+        return None
+    if body[4] != 0x00 or body[5] != OP_GET_LIST_RESP:
         return None
 
+    count = body[7]
+    offset = 8
+    total = len(body)
+    values: dict[tuple[int, int, int], bytes] = {}
+    aborts: dict[tuple[int, int, int], int] = {}
 
-# ---- value decoding ---------------------------------------------------------
+    for i in range(count):
+        if offset + 8 > total:
+            break
+        status = body[offset]
+        node = body[offset + 1]
+        index = int.from_bytes(body[offset + 2 : offset + 4], "big")
+        sub = body[offset + 4]
+        data_len = int.from_bytes(body[offset + 6 : offset + 8], "big")
+        offset += 8
+        key = (node, index, sub)
+
+        if status == OP_READ_RESP:
+            if offset + data_len > total:
+                break
+            values[key] = body[offset : offset + data_len]
+            offset += data_len
+            continue
+
+        # Some firmware revisions set data_len=0 on NegAck while still appending the 4-byte abort code.
+        step_len = data_len
+        has_abort = data_len >= 4 and offset + 4 <= total
+        if data_len != 4 and offset + 4 <= total:
+            if i + 1 == count and offset + 4 == total:
+                step_len = 4
+                has_abort = True
+            elif i + 1 < count and offset + 4 + 8 <= total:
+                nxt = body[offset + 4 : offset + 12]
+                nxt_key = (nxt[1], int.from_bytes(nxt[2:4], "big"), nxt[4])
+                if nxt[0] in (OP_READ_RESP, OP_READ_ERROR) and nxt[5] == 0x00 and (
+                    requested is None or nxt_key in requested
+                ):
+                    step_len = 4
+                    has_abort = True
+
+        if offset + step_len > total:
+            break
+        aborts[key] = int.from_bytes(body[offset : offset + 4], "little") if has_abort else 0
+        offset += step_len
+
+        if i + 1 < count and offset + 8 <= total:
+            if body[offset] not in (OP_READ_RESP, OP_READ_ERROR) or body[offset + 5] != 0x00:
+                break
+
+    return values, aborts
+
+
 def int16_at(data: bytes, off: int) -> int | None:
     """Signed int16 LE at offset; None for 'sensor not present'."""
     if len(data) < off + 2:
         return None
     raw = int.from_bytes(data[off:off + 2], "little", signed=True)
-    if raw == -32768:
-        return None
-    return raw
+    return None if raw == -32768 else raw
 
 
 def uint32(data: bytes) -> int | None:
-    """Unsigned int32 LE counter; None for sentinels / placeholders."""
-    if not data or len(data) < 4:
+    """Unsigned int32 LE counter; None for sentinels."""
+    if not data or len(data) != 4 or data[2:4] == b"\x02\x06":
         return None
-    if data[2:4] == b"\x02\x06":  # shared "no live value" placeholder
-        return None
-    raw = int.from_bytes(data[:4], "little")
-    if raw in (0xFFFFFFFF, 0x7FFFFFFF, 0x80000000):
-        return None
-    return raw
+    raw = int.from_bytes(data, "little")
+    return None if raw in (0xFFFFFFFF, 0x7FFFFFFF, 0x80000000) else raw
 
 
 if __name__ == "__main__":
