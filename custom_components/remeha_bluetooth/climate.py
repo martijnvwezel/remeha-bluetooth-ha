@@ -58,7 +58,6 @@ def _num(v) -> float | None:
 
 
 class RemehaThermostat(RemehaEntity, ClimateEntity):
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = 5.0    # CP200 / CP510 limits from the device menu
     _attr_max_temp = 30.0
     _attr_target_temperature_step = 0.5
@@ -66,6 +65,27 @@ class RemehaThermostat(RemehaEntity, ClimateEntity):
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
     )
+
+    if hasattr(ClimateEntity, "native_temperature_unit"):
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+
+        @property
+        def native_current_temperature(self) -> float | None:
+            return _num(self._values.get("room_temperature"))
+
+        @property
+        def native_target_temperature(self) -> float | None:
+            return _num(self._values.get("room_setpoint"))
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
+
+        @property
+        def current_temperature(self) -> float | None:
+            return _num(self._values.get("room_temperature"))
+
+        @property
+        def target_temperature(self) -> float | None:
+            return _num(self._values.get("room_setpoint"))
 
     def __init__(self, coordinator) -> None:
         super().__init__(coordinator, ClimateEntityDescription(
@@ -79,14 +99,6 @@ class RemehaThermostat(RemehaEntity, ClimateEntity):
     @property
     def _cooling(self) -> bool:
         return self._values.get("cooling_config") in ("active", "free")
-
-    @property
-    def current_temperature(self) -> float | None:
-        return _num(self._values.get("room_temperature"))
-
-    @property
-    def target_temperature(self) -> float | None:
-        return _num(self._values.get("room_setpoint"))
 
     @property
     def preset_mode(self) -> str | None:

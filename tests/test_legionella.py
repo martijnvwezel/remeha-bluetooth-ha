@@ -73,13 +73,31 @@ def test_time10_and_enum_edges():
 def test_legionella_at_simple_level_for_every_model():
     assert set(LEGIONELLA_KEYS) == {k for k in LIVE if k != "dhw_activity"}
     assert set(LEGIONELLA_KEYS) <= set(DEFAULT_KEYS)
-    for model in ("EHC-16", "EHC-07", "EHC-12", None):
+    ehc07_absent = {
+        "legionella_status",
+        "legionella_last_run",
+        "legionella_start_day",
+        "legionella_start_time",
+        "legionella_duration",
+    }
+    ehc07_present = set(LEGIONELLA_KEYS) - ehc07_absent
+    for model in ("EHC-16", "EHC-12", None):
         assert set(LEGIONELLA_KEYS) <= {e.key for e in extras_for_model(model)}
         for mode in ("simple", "tuner"):
-            keys = {e.key for e in active_extras(_entry({"mode": mode}, model))}
-            assert set(LEGIONELLA_KEYS) <= keys
-    tuner = {e.key for e in active_extras(_entry({"mode": "tuner"}))}
-    assert "dhw_activity" in tuner
+            extras = active_extras(_entry({"mode": mode}, model))
+            assert set(LEGIONELLA_KEYS) <= {e.key for e in extras}
+            assert legionella_overdue_enabled(extras)
+    # EHC-07: 5 objects abort with 0x06020000 -> hidden along with overdue check
+    assert ehc07_absent.isdisjoint({e.key for e in extras_for_model("EHC-07")})
+    for mode in ("simple", "tuner"):
+        extras = active_extras(_entry({"mode": mode}, "EHC-07"))
+        keys = {e.key for e in extras}
+        assert ehc07_present <= keys
+        assert ehc07_absent.isdisjoint(keys)
+        assert not legionella_overdue_enabled(extras)
+    for model in ("EHC-16", "EHC-07"):
+        tuner = {e.key for e in active_extras(_entry({"mode": "tuner"}, model))}
+        assert "dhw_activity" in tuner
     # main ones on the device page, details under Diagnostic
     for k in ("legionella_frequency", "legionella_status", "legionella_last_run",
               "legionella_enabled"):
@@ -106,11 +124,11 @@ def test_overdue_logic():
         active_extras(_entry({"mode": "advanced", "extras": ["legionella_frequency"]})))
 
 
-async def _setup(hass, values, options=None):
-    entry = _entry(options or {"mode": "simple"})
+async def _setup(hass, values, options=None, model="EHC-16"):
+    entry = _entry(options or {"mode": "simple"}, model=model)
     entry.add_to_hass(hass)
     client = MagicMock(); client.disconnect = AsyncMock(); client.is_connected = True
-    s = MagicMock(); s.device_model = "EHC-16"
+    s = MagicMock(); s.device_model = model
     s.read_all = AsyncMock(return_value=RemehaData(dict(values)))
     with patch("custom_components.remeha_bluetooth.coordinator.async_open_session",
                AsyncMock(return_value=(client, s))):
@@ -149,3 +167,37 @@ async def test_entities_weekly_on_time(hass):
     last = dt_util.now().replace(tzinfo=None) - dt.timedelta(days=2)
     await _setup(hass, {"legionella_frequency": "weekly", "legionella_last_run": last})
     assert hass.states.get("binary_sensor.heat_pump_anti_legionella_overdue").state == "off"
+
+
+@pytest.mark.parametrize("stored_model", [None, "EHC-16", "EHC-07"])
+async def test_ehc07_hides_unsupported_legionella_and_overdue(hass, stored_model):
+    values = {"legionella_frequency": "weekly", "legionella_enabled": False,
+              "legionella_setpoint": 65.0}
+    entry = _entry({"mode": "simple"}, model=stored_model)
+    entry.add_to_hass(hass)
+    client = MagicMock(); client.disconnect = AsyncMock(); client.is_connected = True
+    s = MagicMock(); s.device_model = "EHC-07"
+    s.read_all = AsyncMock(return_value=RemehaData(dict(values)))
+    with patch("custom_components.remeha_bluetooth.coordinator.async_open_session",
+               AsyncMock(return_value=(client, s))):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    unsupported = {
+        "legionella_status", "legionella_last_run", "legionella_start_day",
+        "legionella_start_time", "legionella_duration",
+    }
+    s.read_all.assert_awaited()
+    for call in s.read_all.await_args_list:
+        assert unsupported.isdisjoint({e.key for e in call.args[0]})
+    assert hass.states.get("sensor.heat_pump_anti_legionella_schedule").state == "weekly"
+    assert hass.states.get("binary_sensor.heat_pump_anti_legionella_enabled").state == "off"
+    assert hass.states.get("sensor.heat_pump_anti_legionella_setpoint").state == "65.0"
+    for ent in (
+        "sensor.heat_pump_anti_legionella_status",
+        "sensor.heat_pump_last_anti_legionella_run",
+        "sensor.heat_pump_anti_legionella_start_day",
+        "sensor.heat_pump_anti_legionella_start_time",
+        "sensor.heat_pump_anti_legionella_duration",
+        "binary_sensor.heat_pump_anti_legionella_overdue",
+    ):
+        assert hass.states.get(ent) is None

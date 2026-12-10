@@ -399,6 +399,8 @@ def test_model_filtering():
         "supply_voltage", "odu_water_flow", "odu_pump_modulation",
         "odu_flow_temperature", "odu_air_temperature", "inverter_temperature",
         "defrost_cycles", "defrost_duration",
+        "legionella_status", "legionella_last_run", "legionella_start_day",
+        "legionella_start_time", "legionella_duration",
     }
     assert absent.isdisjoint(ehc07)
     assert absent.issubset(ehc16)

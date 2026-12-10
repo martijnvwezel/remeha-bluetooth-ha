@@ -73,26 +73,29 @@ def _enum(key, name, nl, code, index, sub, enum_map, **kw) -> Extra:
 
 
 EXTRAS: tuple[Extra, ...] = (
-    # --- legionella (read only, Simple level for every model) ---
-    # Verified live on EHC-16 (Confida); not yet checked on EHC-07 (Elga Ace).
+    # --- legionella (read only, Simple level) ---
+    # Verified live on EHC-16 (Confida) and EHC-07 (Elga Ace); 5 objects abort with 0x06020000 on EHC-07.
     _enum("legionella_frequency", "Anti-legionella schedule", "Anti-legionella frequentie", "DP004",
           0x3604, 0, ANTI_LEGIONELLA_FREQUENCY, default=True),
     _enum("legionella_status", "Anti-legionella status", "Anti-legionella status", "DM061",
-          0x561E, 1, ANTI_LEGIONELLA_STATUS, default=True),
+          0x561E, 1, ANTI_LEGIONELLA_STATUS, default=True, unsupported_models=_NO_EHC07),
     Extra("legionella_last_run", "Last anti-legionella run", "Laatste anti-legionella",
-          "DM070", 0x561F, 1, "tod", 1, None, "timestamp", None, default=True),
+          "DM070", 0x561F, 1, "tod", 1, None, "timestamp", None, default=True,
+          unsupported_models=_NO_EHC07),
     _flag("legionella_enabled", "Anti-legionella enabled", "Anti-legionella ingeschakeld",
           "", 0x502E, 4, default=True),
     Extra("legionella_setpoint", "Anti-legionella setpoint", "Setpunt anti-legionella",
           "DP160", 0x365D, 1, "u16", 100, "°C", "temperature", precision=0,
           diagnostic=True, default=True),
     _enum("legionella_start_day", "Anti-legionella start day", "Startdag anti-legionella",
-          "DP430", 0x3686, 1, DAY_OF_WEEK, diagnostic=True, default=True),
+          "DP430", 0x3686, 1, DAY_OF_WEEK, diagnostic=True, default=True,
+          unsupported_models=_NO_EHC07),
     Extra("legionella_start_time", "Anti-legionella start time", "Starttijd anti-legionella",
-          "DP440", 0x3687, 1, "time10", 1, None, None, None, diagnostic=True, default=True),
+          "DP440", 0x3687, 1, "time10", 1, None, None, None, diagnostic=True, default=True,
+          unsupported_models=_NO_EHC07),
     Extra("legionella_duration", "Anti-legionella duration", "Duur anti-legionella", "DP410",
           0x3680, 1, "u16", 1, "min", "duration", None, precision=0, diagnostic=True,
-          default=True),
+          default=True, unsupported_models=_NO_EHC07),
     _enum("dhw_activity", "Hot water activity", "Activiteit warm water", "DM019",
           0x560F, 1, ZONE_ACTIVITY),
     # --- power ---

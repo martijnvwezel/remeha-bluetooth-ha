@@ -196,6 +196,7 @@ class RemehaCoordinator(DataUpdateCoordinator[RemehaData]):
                 self.model_code = self._session.device_model
                 self.extras = active_extras(self.config_entry, self.model_code)
                 self.controls = active_controls(self.config_entry, self.model_code)
+                self.legionella_overdue = legionella_overdue_enabled(self.extras)
         return self._session
 
     async def _async_update_data(self) -> RemehaData:
