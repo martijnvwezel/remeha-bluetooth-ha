@@ -33,7 +33,15 @@ WRITE_ABORTS = {
 }
 
 MAX_BLE_CHUNK = 19  # 1 seq byte + 19 payload bytes (MTU 23)
-MAX_RX_FRAME_LEN = 4096
+MAX_RX_FRAME_LEN = 8192
+
+MENU_DESC_INDEX = 0x502B     # varApMenuDescriptor (sub 1..15: V1 22-byte or V2 15-byte entries)
+MENU_SUP_VER_INDEX = 0x502C  # varApSupportedMenuStructure
+MENU_USE_VER_INDEX = 0x502D  # varApUsedMenuStructureVersion
+MENU_VERSION_V1 = 1
+MENU_VERSION_V2 = 2
+MENU_BUSY_ABORT = 0x08000000
+MENU_MISSING_ABORT = 0x06020000
 
 PERMANENT_SDO_ABORTS = frozenset({
     0x06020000,  # object does not exist
@@ -221,6 +229,144 @@ def stl_challenge(pkt: bytes) -> bytes | None:
     if len(pkt) >= 17 and pkt[:8].hex() == "ff01020100020103":
         return pkt[8:16]
     return None
+
+
+def parse_stl_auth_ack(pkt: bytes) -> int | None:
+    """Extract granted auth level (0..5) from a valid single-frame RUB unlock ACK.
+
+    Returns None when the packet is not a full CRC-checked RUB ACK frame.
+    """
+    body = Reassembler().feed(pkt)
+    if body is not None and len(body) >= 9 and body[:7] == b"\x01\x02\x01\x00\x02\x03\x03":
+        return body[8]
+    return None
+
+
+@dataclass(frozen=True)
+class MenuDescriptor:
+    """One entry from 0x502B (V1 22-byte or V2 15-byte varApMenuDescriptor)."""
+
+    block: int     # 1..5 Parameters, 6..10 Signals, 11..15 Counters (level = (block-1)%5 + 1)
+    index: int
+    sub: int
+    data_len: int
+    min_raw: int   # raw uint32 LE slot
+    max_raw: int   # raw uint32 LE slot
+    step_raw: int
+    rw_level: int = 0             # V2 only (byte 14); 0 for V1
+    type_id: int | None = None    # V1 only (byte 13, CANopen data type ID)
+    unit_id: int | None = None    # V1 only (byte 15, unit code)
+    scale_id: int | None = None   # V1 only (byte 16, scale/gain code)
+    code: str = ""                # V1 only (bytes 17..21, ASCII parameter code)
+
+    @property
+    def level(self) -> int:
+        return ((self.block - 1) % 5) + 1
+
+    def to_list(self) -> list[int | str | None]:
+        return [
+            self.block, self.index, self.sub, self.data_len,
+            self.min_raw, self.max_raw, self.step_raw, self.rw_level,
+            self.type_id, self.unit_id, self.scale_id, self.code,
+        ]
+
+    @classmethod
+    def from_list(cls, row: list[int | str | None]) -> MenuDescriptor:
+        if len(row) not in (8, 12):
+            raise ValueError(f"Expected 8 or 12 descriptor fields, got {len(row)}")
+        type_id = int(row[8]) if len(row) == 12 and row[8] is not None else None
+        unit_id = int(row[9]) if len(row) == 12 and row[9] is not None else None
+        scale_id = int(row[10]) if len(row) == 12 and row[10] is not None else None
+        code = row[11] if len(row) == 12 and isinstance(row[11], str) else ""
+        return cls(
+            int(row[0]), int(row[1]), int(row[2]), int(row[3]),
+            int(row[4]), int(row[5]), int(row[6]), int(row[7]),
+            type_id, unit_id, scale_id, code,
+        )
+
+
+def parse_menu_descriptors(block: int, data: bytes) -> list[MenuDescriptor]:
+    """Parse a 0x502B:<block> payload (4-byte header + count records).
+
+    Header bytes 2..3 carry the menu structure version:
+    - 1 = 22-byte V1 records (includes type, unit, scale, and 5-byte ASCII code)
+    - 0 or 2 = 15-byte V2 records (index/sub/len/min/max/step/rw_level only)
+    """
+    if len(data) < 4:
+        return []
+    count = int.from_bytes(data[0:2], "little")
+    ver = int.from_bytes(data[2:4], "little")
+    if ver == MENU_VERSION_V1:
+        rec_size = 22
+    elif ver in (0, MENU_VERSION_V2):
+        rec_size = 15
+    else:
+        return []
+    out: list[MenuDescriptor] = []
+    for i in range(count):
+        off = 4 + i * rec_size
+        if off + rec_size > len(data):
+            break
+        if ver == MENU_VERSION_V1:
+            raw_code = data[off + 17 : off + 22].split(b"\x00", 1)[0]
+            code = raw_code.decode("ascii", errors="ignore").strip()
+            if not all(32 <= ord(ch) < 127 for ch in code):
+                code = ""
+            out.append(MenuDescriptor(
+                block=block,
+                index=int.from_bytes(data[off + 2 : off + 4], "little"),
+                sub=data[off + 12],
+                data_len=data[off + 1],
+                min_raw=int.from_bytes(data[off + 4 : off + 8], "little"),
+                max_raw=int.from_bytes(data[off + 8 : off + 12], "little"),
+                step_raw=data[off + 14],
+                rw_level=0,
+                type_id=data[off + 13],
+                unit_id=data[off + 15],
+                scale_id=data[off + 16],
+                code=code,
+            ))
+        else:
+            out.append(MenuDescriptor(
+                block=block,
+                index=int.from_bytes(data[off + 2 : off + 4], "little"),
+                sub=data[off + 12],
+                data_len=data[off + 1],
+                min_raw=int.from_bytes(data[off + 4 : off + 8], "little"),
+                max_raw=int.from_bytes(data[off + 8 : off + 12], "little"),
+                step_raw=data[off + 13],
+                rw_level=data[off + 14],
+            ))
+    return out
+
+
+def descriptor_bounds(min_raw: int, max_raw: int, vtype: str) -> tuple[int, int] | None:
+    """Decode raw 32-bit 0x502B min/max bounds for vtype, or None when absent/invalid.
+
+    Signed 8/16-bit bounds may be zero-extended in the 32-bit slot, so sign-extend
+    by wire width. Bounds are absent only when both slots equal 0xFFFFFFFF (so a
+    real signed bound of -1 is preserved).
+    """
+    if min_raw == 0xFFFFFFFF and max_raw == 0xFFFFFFFF:
+        return None
+    if vtype == "i8":
+        lo = min_raw & 0xFF
+        hi = max_raw & 0xFF
+        lo = lo - 0x100 if lo >= 0x80 else lo
+        hi = hi - 0x100 if hi >= 0x80 else hi
+    elif vtype == "i16":
+        lo = min_raw & 0xFFFF
+        hi = max_raw & 0xFFFF
+        lo = lo - 0x10000 if lo >= 0x8000 else lo
+        hi = hi - 0x10000 if hi >= 0x8000 else hi
+    elif vtype == "i32":
+        lo = min_raw - 0x100000000 if min_raw >= 0x80000000 else min_raw
+        hi = max_raw - 0x100000000 if max_raw >= 0x80000000 else max_raw
+    else:
+        lo, hi = min_raw, max_raw
+    if lo > hi:
+        return None
+    return lo, hi
 
 
 class Reassembler:

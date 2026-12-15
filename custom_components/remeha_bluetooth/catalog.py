@@ -45,6 +45,7 @@ class Extra:
     fallback: tuple[int, int, str, float] | None = None
     enum_map: dict[int, str] | None = None
     unsupported_models: frozenset[str] = frozenset()
+    generated: bool = False  # from live 0x502B menu discovery (Advanced only)
 
 
 _NO_EHC07 = frozenset({"EHC-07"})
@@ -395,6 +396,9 @@ def decode_raw(
         return None
     if vtype == "tod":
         return decode_time_of_day(data)
+    if vtype == "str":
+        text = data.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+        return text[:255] if text else None
     if vtype == "time10":  # u8 in 10-minute steps since midnight -> "HH:MM"
         if len(data) != 1 or data[0] > 143:
             return None

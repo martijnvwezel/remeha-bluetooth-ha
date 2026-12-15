@@ -110,6 +110,7 @@ class RemehaSession:
         self._chal: asyncio.Queue[bytes] = asyncio.Queue()
         self._ack: asyncio.Queue[bytes] = asyncio.Queue()
         self.device_model: str | None = None
+        self.granted_level: int = P.AUTH_LEVEL
         self._unsupported: set[tuple[int, int, int]] = set()
         self._abort_strikes: dict[tuple[int, int, int], int] = {}
         self._single_only: set[tuple[int, int, int]] = set()
@@ -169,7 +170,13 @@ class RemehaSession:
             if not challenge:
                 raise AuthError("No session challenge")
             await self._write(REQ, P.stl_auth_reply(challenge))
-            await asyncio.wait_for(self._rsp.get(), 5)
+            auth_ack = await asyncio.wait_for(self._rsp.get(), 5)
+            granted = P.parse_stl_auth_ack(auth_ack)
+            if granted is not None:
+                if granted == 0:
+                    raise AuthError("Session auth refused")
+                self.granted_level = min(P.AUTH_LEVEL, granted)
+                _LOGGER.debug("Session auth granted level %d", self.granted_level)
             await self._write(REQ, P.HS_FINISH)
             await asyncio.wait_for(self._rsp.get(), 5)
         except asyncio.TimeoutError as err:
@@ -268,6 +275,93 @@ class RemehaSession:
         if resp is None or resp.is_abort:
             return None
         return resp.data
+
+    async def read_menu(
+        self,
+        element: int = DEFAULT_NODE,
+        *,
+        timeout: float = 12.0,
+        retries: int = 2,
+        retry_delay: float = 0.2,
+    ) -> list[P.MenuDescriptor] | None:
+        """Read 0x502B menu descriptors (V1 or V2) up to min(granted_level, 4).
+
+        Leaves 0x502D untouched (zero BLE writes) when it is already V1 (1) or
+        V2 (2). Only negotiates via 0x502C -> 0x502D (V2 when supported, else
+        V1) when 0x502D is neither (e.g. cold-rebooted boards at 0) or if
+        0x502B replies busy (0x08000000).
+        Returns [] if the controller does not implement 0x502B (0x06020000) or
+        exposes no entries, and None if any block timed out / stayed busy after
+        retries (so callers avoid caching an incomplete menu).
+        """
+        max_level = max(0, min(self.granted_level, 4))
+        if max_level == 0:
+            return []
+
+        probe_timeout = min(timeout, 4.0)
+        cur_ver = await self.read(P.MENU_USE_VER_INDEX, 0, element, timeout=probe_timeout)
+        negotiated = False
+
+        async def _select_menu_version() -> None:
+            nonlocal negotiated
+            if negotiated:
+                return
+            negotiated = True
+            sup = await self.read(P.MENU_SUP_VER_INDEX, 0, element, timeout=probe_timeout)
+            if not sup:
+                return
+            target = (
+                P.MENU_VERSION_V2 if P.MENU_VERSION_V2 in sup
+                else (P.MENU_VERSION_V1 if P.MENU_VERSION_V1 in sup else None)
+            )
+            if target is not None:
+                try:
+                    await self.write(
+                        P.MENU_USE_VER_INDEX, 0, bytes([target]),
+                        element, timeout=probe_timeout,
+                    )
+                except WriteError as err:
+                    _LOGGER.debug("Menu V%d selection (0x502D) skipped: %s", target, err)
+
+        if cur_ver not in (b"\x01", b"\x02"):
+            await _select_menu_version()
+
+        out: list[P.MenuDescriptor] = []
+        for base in (0, 5, 10):
+            for lvl in range(1, max_level + 1):
+                sub = base + lvl
+                resp: P.SingleResponse | None = None
+                for attempt in range(retries + 1):
+                    resp = await self.read_detail(P.MENU_DESC_INDEX, sub, element, timeout=timeout)
+                    busy = (
+                        resp is None
+                        or (resp.is_abort and resp.abort_code == P.MENU_BUSY_ABORT)
+                    )
+                    if not busy:
+                        break
+                    if (
+                        resp is not None
+                        and resp.is_abort
+                        and resp.abort_code == P.MENU_BUSY_ABORT
+                        and not negotiated
+                        and not out
+                    ):
+                        await _select_menu_version()
+                    if attempt < retries and retry_delay > 0:
+                        await asyncio.sleep(retry_delay)
+                if resp is None or (resp.is_abort and resp.abort_code == P.MENU_BUSY_ABORT):
+                    _LOGGER.warning("0x502B:%d did not complete after %d attempts", sub, retries + 1)
+                    return None
+                if resp.is_abort:
+                    if resp.abort_code == P.MENU_MISSING_ABORT:
+                        _LOGGER.debug("Controller has no 0x502B menu descriptor")
+                        return []
+                    _LOGGER.debug("0x502B:%d skipped (abort 0x%08X)", sub, resp.abort_code or 0)
+                    continue
+                parsed = P.parse_menu_descriptors(sub, resp.data)
+                out.extend(parsed)
+                _LOGGER.debug("0x502B:%d -> %d descriptors (%dB)", sub, len(parsed), len(resp.data))
+        return out
 
     async def read_batch(
         self,

@@ -8,6 +8,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_MODEL, CONF_SERIAL, DOMAIN, MODEL_NAMES
 from .coordinator import RemehaCoordinator
+from .discovery import format_generated_label
 
 
 def _device_model(coordinator: RemehaCoordinator) -> str:
@@ -40,6 +41,9 @@ class RemehaEntity(CoordinatorEntity[RemehaCoordinator]):
 
 
 def control_name(entity: RemehaEntity, control) -> None:
-    """Generated (Advanced menu) settings have no translation: name them 'CODE name'."""
+    """Generated (Advanced menu) items have no translation: name them 'CODE name'."""
     if control.generated:
-        entity._attr_name = f"{control.code} {control.name}"
+        hass = getattr(entity.coordinator, "hass", None)
+        lang = (getattr(getattr(hass, "config", None), "language", None) or "").lower()
+        name = control.name_nl if lang.startswith("nl") else control.name
+        entity._attr_name = format_generated_label(control.code, name, control.index)

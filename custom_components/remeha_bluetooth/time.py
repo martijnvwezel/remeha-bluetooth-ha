@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 from homeassistant.components.time import TimeEntity, TimeEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -30,6 +31,7 @@ class RemehaTime(RemehaEntity, TimeEntity):
     def __init__(self, coordinator, control: Control) -> None:
         super().__init__(coordinator, TimeEntityDescription(
             key=control.key, translation_key=None if control.generated else control.key,
+            entity_category=EntityCategory.CONFIG if control.config else None,
         ))
         self._control = control
         control_name(self, control)

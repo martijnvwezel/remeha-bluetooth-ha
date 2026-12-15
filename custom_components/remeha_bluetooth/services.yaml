@@ -53,3 +53,4 @@ set_time_program:
       example: '[{"time": "06:00", "type": "comfort"}, {"time": "22:00", "type": "eco"}]'
       selector:
         object:
+refresh_menu: {}

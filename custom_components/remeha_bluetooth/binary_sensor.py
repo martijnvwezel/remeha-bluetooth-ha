@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from . import RemehaConfigEntry
 from .catalog import LEGIONELLA_OVERDUE_DAYS, LEGIONELLA_OVERDUE_KEY, legionella_overdue
-from .entity import RemehaEntity
+from .entity import RemehaEntity, control_name
 
 
 async def async_setup_entry(
@@ -24,17 +24,19 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    entities: list[BinarySensorEntity] = [
-        RemehaBinarySensor(
-            coordinator,
-            BinarySensorEntityDescription(
-                key=e.key, translation_key=e.key,
-                device_class=BinarySensorDeviceClass(e.device_class) if e.device_class else None,
-                entity_category=EntityCategory.DIAGNOSTIC if e.diagnostic else None,
-            ),
-        )
-        for e in coordinator.extras if e.binary
-    ]
+    entities: list[BinarySensorEntity] = []
+    for e in coordinator.extras:
+        if e.binary:
+            ent = RemehaBinarySensor(
+                coordinator,
+                BinarySensorEntityDescription(
+                    key=e.key, translation_key=None if e.generated else e.key,
+                    device_class=BinarySensorDeviceClass(e.device_class) if e.device_class else None,
+                    entity_category=EntityCategory.DIAGNOSTIC if e.diagnostic else None,
+                ),
+            )
+            control_name(ent, e)
+            entities.append(ent)
     if coordinator.legionella_overdue:
         entities.append(RemehaLegionellaOverdue(coordinator, BinarySensorEntityDescription(
             key=LEGIONELLA_OVERDUE_KEY, translation_key=LEGIONELLA_OVERDUE_KEY,

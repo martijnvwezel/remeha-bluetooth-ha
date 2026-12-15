@@ -26,8 +26,11 @@ LEVEL_TUNER = "tuner"
 # vtype -> (read type for catalog.decode_raw, raw size in bytes)
 _VTYPES = {
     "u8": ("u8", 1),
+    "i8": ("i8", 1),
     "u16": ("u16", 2),
     "i16": ("i16", 2),
+    "u32": ("u32", 4),
+    "i32": ("i32", 4),
     "enum": ("enum", 1),
     "switch": ("enum", 1),   # 1-byte on/off (OffOn enum), shown as a switch
     "time10": ("u8", 1),     # time of day in 10-minute steps (0..143)
@@ -52,7 +55,8 @@ class Control:
     config: bool = False  # entity_category config
     level: str = LEVEL_TUNER
     on_value: int = 1     # switch: raw value written for "on"
-    generated: bool = False  # from the device menu (Advanced only, name not translated)
+    generated: bool = False  # from the device menu (Advanced only, name not in translations)
+    raw_size: int | None = None  # override wire width (e.g. 2-byte enums from 0x502B)
 
     @property
     def platform(self) -> str:
@@ -79,7 +83,7 @@ class Control:
 
     def encode(self, value: float | str | bool | dt.time) -> bytes:
         """Value (number, option key, bool or time) -> raw little-endian bytes."""
-        size = _VTYPES[self.vtype][1]
+        size = self.raw_size or _VTYPES[self.vtype][1]
         if self.vtype == "enum":
             assert self.options is not None
             raw = next((k for k, v in self.options.items() if v == value), None)
@@ -98,8 +102,11 @@ class Control:
             if not self.min <= v <= self.max:
                 raise ValueError(f"{self.code}: {v} outside {self.min}..{self.max}")
             raw = round(v * self.scale)
-        signed = self.vtype == "i16"
-        return int(raw).to_bytes(size, "little", signed=signed)
+        signed = self.vtype in ("i8", "i16", "i32")
+        try:
+            return int(raw).to_bytes(size, "little", signed=signed)
+        except OverflowError as err:
+            raise ValueError(f"{self.code}: raw value {raw} does not fit {size}B") from err
 
 
 def time10_to_time(raw: int | float | None) -> dt.time | None:

@@ -28,8 +28,8 @@ TEXT = {
         "reset_desc": "Put the ticked datapoints and settings back to the defaults of the chosen level. Only changes which entities Home Assistant shows; nothing is written to the heat pump.",
         "controls": "Settings (writable)",
         "adv_title": "Choose datapoints",
-        "adv_desc": "Tick what you want to see. Datapoints are read in batches over Bluetooth every 30 seconds. The code in brackets is the parameter code from the Remeha app.",
-        "extras": "Datapoints",
+        "adv_desc": "Pick what you want to see (search by name or parameter code such as HP047). Includes every datapoint reported by your heat pump's menu (0x502B). Values are read in batches over Bluetooth every 30 seconds.",
+        "extras": "Datapoints (read-only)",
         "allow_write": "Allow writing settings (experimental)",
         "allow_write_desc": "Adds controls to change settings on the heat pump over Bluetooth (which ones depends on the level). Off by default.",
     },
@@ -44,10 +44,21 @@ TEXT = {
         "reset_desc": "Zet de aangevinkte datapunten en instellingen terug naar de standaard van het gekozen niveau. Verandert alleen welke entiteiten Home Assistant toont; er wordt niets naar de warmtepomp geschreven.",
         "controls": "Instellingen (schrijfbaar)",
         "adv_title": "Kies datapunten",
-        "adv_desc": "Vink aan wat je wilt zien. Datapunten worden gebundeld per 30 seconden over Bluetooth uitgelezen. De code tussen haakjes is de parametercode uit de Remeha-app.",
-        "extras": "Datapunten",
+        "adv_desc": "Kies wat je wilt zien (zoek op naam of parametercode zoals HP047). Bevat elk datapunt dat het menu van je warmtepomp (0x502B) meldt. Waarden worden elke 30 seconden gebundeld via Bluetooth uitgelezen.",
+        "extras": "Datapunten (alleen-lezen)",
         "allow_write": "Instellingen laten schrijven (experimenteel)",
         "allow_write_desc": "Voegt bedieningselementen toe om instellingen van de warmtepomp via Bluetooth aan te passen (welke hangt af van het niveau). Standaard uit.",
+    },
+}
+
+REFRESH_MENU_TEXT = {
+    "en": {
+        "name": "Refresh device menu",
+        "description": "Re-read the heat pump's own parameter menu (0x502B) over Bluetooth, update the cached Advanced-mode read and write lists, and reload the integration.",
+    },
+    "nl": {
+        "name": "Apparaatmenu vernieuwen",
+        "description": "Lees het eigen parametermenu (0x502B) van de warmtepomp opnieuw uit via Bluetooth, werk de opgeslagen lees- en schrijflijsten in Geavanceerd bij en herlaad de integratie.",
     },
 }
 
@@ -203,9 +214,12 @@ def update(path: Path, lang: str) -> None:
     for e in catalog.EXTRAS:
         name = e.name_nl if lang == "nl" else e.name
         platform = "binary_sensor" if e.binary else "sensor"
+        existing = data.get("entity", {}).get(platform, {}).get(e.key, {})
         entry: dict = {"name": name}
         if e.key in ENUM_STATES[lang]:
             entry["state"] = ENUM_STATES[lang][e.key]
+        elif "state" in existing:
+            entry["state"] = existing["state"]
         data["entity"].setdefault(platform, {})[e.key] = entry
         labels[e.key] = f"{name} ({e.code})" if e.code else name
     for key, (name_en, name_nl, _sel, _bases) in catalog.TIME_PROGRAMS.items():
@@ -221,6 +235,7 @@ def update(path: Path, lang: str) -> None:
             entry["state"] = CONTROL_STATES[lang].get(c.key, zone_states)
         data["entity"].setdefault(c.platform, {})[c.key] = entry
     data.setdefault("services", {})["set_time_program"] = SERVICE_TEXT[lang]
+    data["services"]["refresh_menu"] = REFRESH_MENU_TEXT[lang]
     data["selector"] = {
         "mode": {"options": {"simple": t["simple"], "tuner": t["tuner"],
                              "advanced": t["advanced"]}},

@@ -50,7 +50,9 @@ from .coordinator import (
     async_open_session,
     default_control_keys,
     default_keys,
+    ha_language,
 )
+from .discovery import format_generated_label
 from .menu_controls import MENU_CONTROLS, MENU_MODELS
 from .pairing import InvalidPin, PairingError
 
@@ -232,28 +234,64 @@ class RemehaOptionsFlow(OptionsFlowWithReload):
             )
             return self.async_create_entry(data=data)
 
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime is not None and not runtime.has_discovered_menu:
+            try:
+                await runtime.async_discover_menu()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Could not read 0x502B menu from heat pump: %s", err)
+
         model = self._model()
         reset = getattr(self, "_reset", False)
         opts = self.config_entry.options
+        lang = ha_language(getattr(self, "hass", None))
+        use_nl = lang == "nl"
+        has_disc = runtime is not None and runtime.has_discovered_menu
 
-        available = [e.key for e in extras_for_model(model)] + list(TIME_PROGRAMS)
-        avail_set = set(available)
+        def _curated_label(name_en: str, name_nl: str, code: str) -> str:
+            name = name_nl if use_nl else name_en
+            return f"{name} ({code})" if code else name
+
+        extra_options: list[SelectOptionDict] = [
+            SelectOptionDict(value=e.key, label=_curated_label(e.name, e.name_nl, e.code))
+            for e in extras_for_model(model)
+        ] + [
+            SelectOptionDict(value=k, label=name_nl if use_nl else name_en)
+            for k, (name_en, name_nl, _sel, _bases) in TIME_PROGRAMS.items()
+        ]
+        if has_disc:
+            extra_options += [
+                SelectOptionDict(
+                    value=e.key,
+                    label=format_generated_label(e.code, e.name_nl if use_nl else e.name, e.index),
+                )
+                for e in runtime.discovered_extras
+            ]
+        avail_set = {opt["value"] for opt in extra_options}
         saved = None if reset else opts.get(CONF_EXTRAS)
         chosen = [k for k in (saved or default_keys(MODE_ADVANCED)) if k in avail_set]
         schema: dict = {
             vol.Optional(CONF_EXTRAS, default=chosen): SelectSelector(SelectSelectorConfig(
-                options=available,
-                translation_key=CONF_EXTRAS,
+                options=extra_options,
                 multiple=True,
-                mode=SelectSelectorMode.LIST,
+                mode=SelectSelectorMode.DROPDOWN,
             )),
         }
         if allow:
-            controls = list(CONTROLS) + (list(MENU_CONTROLS) if model in MENU_MODELS else [])
+            extra_ctls = (
+                list(runtime.discovered_controls)
+                if has_disc
+                else (list(MENU_CONTROLS) if model in MENU_MODELS else [])
+            )
+            controls = list(CONTROLS) + extra_ctls
             ctl_options = [
                 SelectOptionDict(
                     value=c.key,
-                    label=f"{c.code} {c.name}" if c.generated else c.label,
+                    label=(
+                        format_generated_label(c.code, c.name_nl if use_nl else c.name, c.index)
+                        if c.generated
+                        else _curated_label(c.name, c.name_nl, c.code)
+                    ),
                 )
                 for c in controls
             ]
