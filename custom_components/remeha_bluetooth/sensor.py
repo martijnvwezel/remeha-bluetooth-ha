@@ -25,7 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import RemehaConfigEntry
 from .catalog import Extra
 from .catalog import WEEKDAYS
-from .entity import RemehaEntity
+from .entity import RemehaEntity, control_name
 from .status import STATUS, SUBSTATUS
 
 
@@ -111,7 +111,7 @@ SENSORS: tuple[SensorEntityDescription, ...] = (
 def _extra_description(e: Extra) -> SensorEntityDescription:
     options = sorted(set(e.enum_map.values()) | {"unknown"}) if e.enum_map else None
     return SensorEntityDescription(
-        key=e.key, translation_key=e.key,
+        key=e.key, translation_key=None if e.generated else e.key,
         native_unit_of_measurement=e.unit,
         device_class=SensorDeviceClass(e.device_class) if e.device_class else None,
         state_class=SensorStateClass(e.state_class) if e.state_class else None,
@@ -127,9 +127,12 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    descriptions = list(SENSORS)
-    descriptions += [_extra_description(e) for e in coordinator.extras if not e.binary]
-    entities: list[SensorEntity] = [RemehaSensor(coordinator, d) for d in descriptions]
+    entities: list[SensorEntity] = [RemehaSensor(coordinator, d) for d in SENSORS]
+    for e in coordinator.extras:
+        if not e.binary:
+            ent = RemehaSensor(coordinator, _extra_description(e))
+            control_name(ent, e)
+            entities.append(ent)
     entities += [
         RemehaTimeProgramSensor(coordinator, SensorEntityDescription(key=k, translation_key=k))
         for k in coordinator.time_programs

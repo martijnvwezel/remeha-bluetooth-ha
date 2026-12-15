@@ -596,6 +596,10 @@
           "description": "Up to 6, ascending: {time: HH:MM (10-minute steps), type: eco | comfort | away | morning | evening | custom}"
         }
       }
+    },
+    "refresh_menu": {
+      "name": "Refresh device menu",
+      "description": "Re-read the heat pump's own parameter menu (0x502B) over Bluetooth, update the cached Advanced-mode read and write lists, and reload the integration."
     }
   },
   "options": {
@@ -615,9 +619,9 @@
       },
       "advanced": {
         "title": "Choose datapoints",
-        "description": "Tick what you want to see. Datapoints are read in batches over Bluetooth every 30 seconds. The code in brackets is the parameter code from the Remeha app.",
+        "description": "Pick what you want to see (search by name or parameter code such as HP047). Includes every datapoint reported by your heat pump's menu (0x502B). Values are read in batches over Bluetooth every 30 seconds.",
         "data": {
-          "extras": "Datapoints",
+          "extras": "Datapoints (read-only)",
           "controls": "Settings (writable)"
         }
       }

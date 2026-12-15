@@ -65,7 +65,7 @@ You can switch at any time; nothing on the heat pump changes.
 |---|---|---|
 | **Simple** (default) | Most people | The standard set: status, COP, temperatures, water pressure, power, energy, legionella protection. |
 | **Tuner** | You want to understand and fine-tune | Simple + hot water active, 3-way valve, season, error codes and the weekly time programs. |
-| **Advanced** | Tinkerers | Starts with the Tuner set; tick or untick anything your heat pump offers (compressor, pump, refrigerant temperatures, hours and starts, backup energy ...). |
+| **Advanced** | Tinkerers | Starts with the Tuner set; search and pick any datapoint your heat pump reports via its own menu (`0x502B`) — sensors, counters, and read-only copies of settings (e.g. `HP030`, `HP047`, `HP048`, `HP091`). |
 
 **Reset to default selection** (same screen) puts the ticked list back to the standard one of the
 chosen level. It only changes which entities you see; it never writes anything to the heat pump.
@@ -92,7 +92,7 @@ What you can change depends on the level:
 | **Simple** | Zone mode (schedule / manual / frost protection / temporary), manual and temporary room temperature, hot water comfort and eco temperature, hot water on/off, silent mode on/off |
 | **Tuner** | + hot water mode (schedule / manual / off), hot water ECO (heat pump only) or Comfort (with backup), which time program is used, silent mode level and night hours, summer/winter threshold, forced summer mode |
 | **Tuner** (Configuration card) | Heating curve (slope and base point), hot water hysteresis and run times, bivalent temperature, summer/winter neutral band |
-| **Advanced** | + ~230 more settings straight from the heat pump's own menu (EHC-16), each with the limits the heat pump itself allows |
+| **Advanced** | + every writable parameter reported by your heat pump's own menu (`0x502B`, across `EHC-*` / `CU-*`), with the limits your controller itself allows |
 
 **Good to know**
 
@@ -258,9 +258,19 @@ page) and whether the values match the heat pump display.
 | Tuner (config) | Bivalent temperature | HP000 | `0x2300` | I16, 0.01 °C | −10–20 °C |
 | Tuner (config) | Neutral band summer/winter | AP075 | `0x303C` | U16, 0.01 °C | 0–20 °C |
 
-Advanced adds the writable settings from the heat pump's menu (`0x502B`, EHC-16 only), named
-`CODE name` in Dutch as in the Remeha app. Installer settings behind the extra level-5
-authorization are not offered yet. Zone parameters use the first zone (CIRCA).
+Advanced dynamically reads the heat pump's own menu (`0x502B:1..15`, V1 22-byte or V2 15-byte,
+up to the granted auth level, max 4; leaving `0x502D` untouched when already `1` or `2`, and only
+negotiating via `0x502C` → `0x502D` when unset or busy) the first time you open it, caches the
+result in Home Assistant storage, and matches each object against the existing built-in definitions
+(`menu_controls.py` and `controls.py`). On V1 controllers (such as `EHC-07`), any additional
+parameters, signals, and counters not already in those files are exposed directly using the 5-letter
+code, data type, unit, and scale carried inside the 22-byte V1 descriptor itself. Every matched
+parameter, signal and counter is selectable read-only (`Datapoints`),
+and every parameter in `0x2000–0x3FFF` (blocks `1–4`) with a supported type is selectable writable
+(`Settings`) using the controller's own `min`/`max`/`step` and wire width. Run
+`remeha_bluetooth.refresh_menu` to re-scan after a firmware or hardware change. Installer settings
+in level-5 blocks (`5, 10, 15`) are omitted. If `0x502B` has not been read yet on an `EHC-16`, the
+static `menu_controls.py` list is used as a fallback.
 
 </details>
 

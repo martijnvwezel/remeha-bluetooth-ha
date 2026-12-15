@@ -26,8 +26,11 @@ LEVEL_TUNER = "tuner"
 # vtype -> (read type for catalog.decode_raw, raw size in bytes)
 _VTYPES = {
     "u8": ("u8", 1),
+    "i8": ("i8", 1),
     "u16": ("u16", 2),
     "i16": ("i16", 2),
+    "u32": ("u32", 4),
+    "i32": ("i32", 4),
     "enum": ("enum", 1),
     "switch": ("enum", 1),   # 1-byte on/off (OffOn enum), shown as a switch
     "time10": ("u8", 1),     # time of day in 10-minute steps (0..143)
@@ -52,7 +55,8 @@ class Control:
     config: bool = False  # entity_category config
     level: str = LEVEL_TUNER
     on_value: int = 1     # switch: raw value written for "on"
-    generated: bool = False  # from the device menu (Advanced only, name not translated)
+    generated: bool = False  # from the device menu (Advanced only, name not in translations)
+    raw_size: int | None = None  # override wire width (e.g. 2-byte enums from 0x502B)
 
     @property
     def platform(self) -> str:
@@ -79,7 +83,7 @@ class Control:
 
     def encode(self, value: float | str | bool | dt.time) -> bytes:
         """Value (number, option key, bool or time) -> raw little-endian bytes."""
-        size = _VTYPES[self.vtype][1]
+        size = self.raw_size or _VTYPES[self.vtype][1]
         if self.vtype == "enum":
             assert self.options is not None
             raw = next((k for k, v in self.options.items() if v == value), None)
@@ -93,13 +97,29 @@ class Control:
             if value.minute % 10 or value.second:
                 raise ValueError(f"{self.code}: time must be in 10-minute steps")
             raw = value.hour * 6 + value.minute // 10
+            lo = int(self.min)
+            hi = int(self.max) if (self.min or self.max or self.generated) else 143
+            step = max(int(self.step), 1)
+            if not lo <= raw <= hi:
+                raise ValueError(
+                    f"{self.code}: {value:%H:%M} outside "
+                    f"{lo // 6:02d}:{(lo % 6) * 10:02d}..{hi // 6:02d}:{(hi % 6) * 10:02d}"
+                )
+            if (raw - lo) % step:
+                raise ValueError(
+                    f"{self.code}: {value:%H:%M} must be in {step * 10}-minute steps "
+                    f"from {lo // 6:02d}:{(lo % 6) * 10:02d}"
+                )
         else:
             v = float(value)
             if not self.min <= v <= self.max:
                 raise ValueError(f"{self.code}: {v} outside {self.min}..{self.max}")
             raw = round(v * self.scale)
-        signed = self.vtype == "i16"
-        return int(raw).to_bytes(size, "little", signed=signed)
+        signed = self.vtype in ("i8", "i16", "i32")
+        try:
+            return int(raw).to_bytes(size, "little", signed=signed)
+        except OverflowError as err:
+            raise ValueError(f"{self.code}: raw value {raw} does not fit {size}B") from err
 
 
 def time10_to_time(raw: int | float | None) -> dt.time | None:
@@ -148,9 +168,9 @@ CONTROLS: tuple[Control, ...] = (
     Control("set_silent_level", "Silent mode level", "Niveau stille modus", "HP058",
             0x233A, 0, "enum", options=SILENT_LEVEL),
     Control("set_silent_start", "Silent mode start", "Start stille modus", "HP094",
-            0x235E, 0, "time10"),
+            0x235E, 0, "time10", min=0, max=143, step=1),
     Control("set_silent_end", "Silent mode end", "Einde stille modus", "HP095",
-            0x235F, 0, "time10"),
+            0x235F, 0, "time10", min=0, max=143, step=1),
     Control("set_summer_winter_threshold", "Summer/winter threshold", "Zomer/winter-grens",
             "AP073", 0x303A, 0, "u16", 100, "°C", 10, 30.5, 0.5),
     Control("set_forced_summer", "Forced summer mode", "Geforceerde zomermodus", "AP074",

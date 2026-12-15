@@ -596,6 +596,10 @@
           "description": "Maximaal 6, oplopend: {time: HH:MM (stappen van 10 minuten), type: eco | comfort | away | morning | evening | custom}"
         }
       }
+    },
+    "refresh_menu": {
+      "name": "Apparaatmenu vernieuwen",
+      "description": "Lees het eigen parametermenu (0x502B) van de warmtepomp opnieuw uit via Bluetooth, werk de opgeslagen lees- en schrijflijsten in Geavanceerd bij en herlaad de integratie."
     }
   },
   "options": {
@@ -615,9 +619,9 @@
       },
       "advanced": {
         "title": "Kies datapunten",
-        "description": "Vink aan wat je wilt zien. Datapunten worden gebundeld per 30 seconden over Bluetooth uitgelezen. De code tussen haakjes is de parametercode uit de Remeha-app.",
+        "description": "Kies wat je wilt zien (zoek op naam of parametercode zoals HP047). Bevat elk datapunt dat het menu van je warmtepomp (0x502B) meldt. Waarden worden elke 30 seconden gebundeld via Bluetooth uitgelezen.",
         "data": {
-          "extras": "Datapunten",
+          "extras": "Datapunten (alleen-lezen)",
           "controls": "Instellingen (schrijfbaar)"
         }
       }

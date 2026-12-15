@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
+from collections.abc import Mapping
 from datetime import timedelta
 
 from bleak import BleakClient
@@ -14,6 +16,7 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from . import protocol as P
@@ -39,6 +42,7 @@ from .controls import (
     TUNER_CONTROL_KEYS,
     Control,
 )
+from .discovery import build_discovered_menu
 from .menu_controls import MENU_CONTROLS_BY_KEY, MENU_MODELS
 from .const import (
     CONF_ALLOW_WRITE,
@@ -56,6 +60,19 @@ from .const import (
 from .pairing import InvalidPin, PairingError, async_ensure_paired
 
 _LOGGER = logging.getLogger(__name__)
+MENU_STORAGE_VERSION = 1
+MENU_CACHE_FORMAT = 2
+
+
+def menu_storage_key(entry_id: str) -> str:
+    """Storage key for cached 0x502B menu descriptors of a config entry."""
+    return f"{DOMAIN}.{entry_id}.menu"
+
+
+def ha_language(hass: HomeAssistant | None) -> str:
+    """Return 'nl' for Dutch Home Assistant UI, otherwise 'en'."""
+    lang = (getattr(getattr(hass, "config", None), "language", None) or "").lower()
+    return "nl" if lang.startswith("nl") else "en"
 
 
 class CannotConnect(Exception):
@@ -103,14 +120,23 @@ def selected_keys(entry: ConfigEntry) -> list[str]:
     return default_keys(mode)
 
 
-def active_extras(entry: ConfigEntry, model_code: str | None = None) -> list[Extra]:
+def active_extras(
+    entry: ConfigEntry,
+    model_code: str | None = None,
+    discovered: Mapping[str, Extra] | None = None,
+) -> list[Extra]:
     """Optional datapoints to read for the chosen level, supported by this model."""
     model = model_code or entry.data.get(CONF_MODEL)
-    return [
-        BY_KEY[k]
-        for k in selected_keys(entry)
-        if k in BY_KEY and (not model or model not in BY_KEY[k].unsupported_models)
-    ]
+    is_adv = entry.options.get(CONF_MODE) == MODE_ADVANCED
+    out: list[Extra] = []
+    for k in selected_keys(entry):
+        if k in BY_KEY:
+            extra = BY_KEY[k]
+            if not model or model not in extra.unsupported_models:
+                out.append(extra)
+        elif is_adv and discovered is not None and k in discovered:
+            out.append(discovered[k])
+    return out
 
 
 def legionella_overdue_enabled(extras: list[Extra]) -> bool:
@@ -127,7 +153,11 @@ def control_by_key(key: str) -> Control | None:
     return CONTROLS_BY_KEY.get(key) or MENU_CONTROLS_BY_KEY.get(key)
 
 
-def active_controls(entry: ConfigEntry, model_code: str | None = None) -> list[Control]:
+def active_controls(
+    entry: ConfigEntry,
+    model_code: str | None = None,
+    discovered: Mapping[str, Control] | None = None,
+) -> list[Control]:
     """Writable settings: only when the user switched on 'Allow writing'."""
     if not entry.options.get(CONF_ALLOW_WRITE, False):
         return []
@@ -136,12 +166,19 @@ def active_controls(entry: ConfigEntry, model_code: str | None = None) -> list[C
     if mode == MODE_ADVANCED:
         keys = entry.options.get(CONF_CONTROLS, keys)
     model = model_code or entry.data.get(CONF_MODEL)
-    out = []
+    out: list[Control] = []
     for k in keys:
-        c = control_by_key(k)
-        if c is None or (c.generated and model not in MENU_MODELS):
+        c = CONTROLS_BY_KEY.get(k)
+        if c is not None:
+            out.append(c)
             continue
-        out.append(c)
+        if mode != MODE_ADVANCED:
+            continue
+        if discovered is not None:
+            if k in discovered:
+                out.append(discovered[k])
+        elif model in MENU_MODELS and k in MENU_CONTROLS_BY_KEY:
+            out.append(MENU_CONTROLS_BY_KEY[k])
     return out
 
 
@@ -166,6 +203,14 @@ class RemehaCoordinator(DataUpdateCoordinator[RemehaData]):
         self._client: BleakClient | None = None
         self._session: RemehaSession | None = None
         self._lock = asyncio.Lock()
+        self._menu_store: Store[dict] = Store(hass, MENU_STORAGE_VERSION, menu_storage_key(entry.entry_id))
+        self.discovered_descriptors: list[P.MenuDescriptor] | None = None
+        self._menu_model: str | None = None
+        self.discovered_extras: tuple[Extra, ...] = ()
+        self.discovered_controls: tuple[Control, ...] = ()
+        self.discovered_extras_by_key: dict[str, Extra] = {}
+        self.discovered_controls_by_key: dict[str, Control] = {}
+        self.granted_level: int = P.AUTH_LEVEL
         self.extras: list[Extra] = active_extras(entry, self.model_code)
         self.controls: list[Control] = active_controls(entry, self.model_code)
         self.climate: bool = climate_enabled(entry)
@@ -194,9 +239,98 @@ class RemehaCoordinator(DataUpdateCoordinator[RemehaData]):
             )
             if self._session.device_model and self._session.device_model != self.model_code:
                 self.model_code = self._session.device_model
-                self.extras = active_extras(self.config_entry, self.model_code)
-                self.controls = active_controls(self.config_entry, self.model_code)
+                if self._menu_model and self._menu_model != self.model_code:
+                    self.discovered_descriptors = None
+                    self._menu_model = None
+                self._rebuild_discovered()
         return self._session
+
+    @property
+    def has_discovered_menu(self) -> bool:
+        """True once live 0x502B discovery has completed or loaded from cache."""
+        return self.discovered_descriptors is not None
+
+    def _refresh_selection(self) -> None:
+        disc_e = self.discovered_extras_by_key if self.has_discovered_menu else None
+        disc_c = self.discovered_controls_by_key if self.has_discovered_menu else None
+        self.extras = active_extras(self.config_entry, self.model_code, disc_e)
+        self.controls = active_controls(self.config_entry, self.model_code, disc_c)
+        self.legionella_overdue = legionella_overdue_enabled(self.extras)
+
+    def _rebuild_discovered(self) -> None:
+        if self.discovered_descriptors is None:
+            self.discovered_extras = ()
+            self.discovered_controls = ()
+            self.discovered_extras_by_key = {}
+            self.discovered_controls_by_key = {}
+        else:
+            extras, controls = build_discovered_menu(
+                self.discovered_descriptors,
+                model=self.model_code,
+                lang=ha_language(self.hass),
+            )
+            self.discovered_extras = extras
+            self.discovered_controls = controls
+            self.discovered_extras_by_key = {e.key: e for e in extras}
+            self.discovered_controls_by_key = {c.key: c for c in controls}
+        self._refresh_selection()
+
+    async def async_load_menu(self) -> None:
+        """Load cached 0x502B descriptors from Home Assistant storage."""
+        try:
+            raw = await self._menu_store.async_load()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not load cached device menu: %s", err)
+            return
+        if (
+            not isinstance(raw, dict)
+            or raw.get("format") != MENU_CACHE_FORMAT
+            or not isinstance(raw.get("descriptors"), list)
+        ):
+            return
+        saved_model = raw.get("model")
+        if saved_model and self.model_code and saved_model != self.model_code:
+            return
+        try:
+            descs = [P.MenuDescriptor.from_list(row) for row in raw["descriptors"]]
+        except (TypeError, ValueError, IndexError) as err:
+            _LOGGER.warning("Ignoring corrupt cached device menu: %s", err)
+            return
+        granted = raw.get("granted_level")
+        if isinstance(granted, int) and not isinstance(granted, bool):
+            self.granted_level = granted
+        self.discovered_descriptors = descs
+        self._menu_model = saved_model if isinstance(saved_model, str) else None
+        self._rebuild_discovered()
+
+    async def async_discover_menu(self, *, force: bool = False) -> bool:
+        """Read 0x502B descriptors from the heat pump and persist them in storage."""
+        if not force and self.has_discovered_menu:
+            return True
+        async with self._lock:
+            session = await self._ensure_connected()
+            read_menu = getattr(session, "read_menu", None)
+            if not (isinstance(session, RemehaSession) or inspect.iscoroutinefunction(read_menu)):
+                return False
+            descs = await read_menu()
+            granted = getattr(session, "granted_level", None)
+        if descs is None or not isinstance(descs, (list, tuple)):
+            return False
+        self.discovered_descriptors = list(descs)
+        self._menu_model = self.model_code
+        if isinstance(granted, int) and not isinstance(granted, bool):
+            self.granted_level = granted
+        self._rebuild_discovered()
+        try:
+            await self._menu_store.async_save({
+                "format": MENU_CACHE_FORMAT,
+                "model": self.model_code,
+                "granted_level": self.granted_level,
+                "descriptors": [d.to_list() for d in self.discovered_descriptors],
+            })
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not save cached device menu: %s", err)
+        return True
 
     async def _async_update_data(self) -> RemehaData:
         async with self._lock:

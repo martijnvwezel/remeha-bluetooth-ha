@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -30,6 +31,7 @@ class RemehaSelect(RemehaEntity, SelectEntity):
         super().__init__(coordinator, SelectEntityDescription(
             key=control.key, translation_key=None if control.generated else control.key,
             options=list(control.options.values()),
+            entity_category=EntityCategory.CONFIG if control.config else None,
         ))
         self._control = control
         control_name(self, control)
