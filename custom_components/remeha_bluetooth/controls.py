@@ -97,6 +97,19 @@ class Control:
             if value.minute % 10 or value.second:
                 raise ValueError(f"{self.code}: time must be in 10-minute steps")
             raw = value.hour * 6 + value.minute // 10
+            lo = int(self.min)
+            hi = int(self.max) if (self.min or self.max or self.generated) else 143
+            step = max(int(self.step), 1)
+            if not lo <= raw <= hi:
+                raise ValueError(
+                    f"{self.code}: {value:%H:%M} outside "
+                    f"{lo // 6:02d}:{(lo % 6) * 10:02d}..{hi // 6:02d}:{(hi % 6) * 10:02d}"
+                )
+            if (raw - lo) % step:
+                raise ValueError(
+                    f"{self.code}: {value:%H:%M} must be in {step * 10}-minute steps "
+                    f"from {lo // 6:02d}:{(lo % 6) * 10:02d}"
+                )
         else:
             v = float(value)
             if not self.min <= v <= self.max:
@@ -155,9 +168,9 @@ CONTROLS: tuple[Control, ...] = (
     Control("set_silent_level", "Silent mode level", "Niveau stille modus", "HP058",
             0x233A, 0, "enum", options=SILENT_LEVEL),
     Control("set_silent_start", "Silent mode start", "Start stille modus", "HP094",
-            0x235E, 0, "time10"),
+            0x235E, 0, "time10", min=0, max=143, step=1),
     Control("set_silent_end", "Silent mode end", "Einde stille modus", "HP095",
-            0x235F, 0, "time10"),
+            0x235F, 0, "time10", min=0, max=143, step=1),
     Control("set_summer_winter_threshold", "Summer/winter threshold", "Zomer/winter-grens",
             "AP073", 0x303A, 0, "u16", 100, "°C", 10, 30.5, 0.5),
     Control("set_forced_summer", "Forced summer mode", "Geforceerde zomermodus", "AP074",

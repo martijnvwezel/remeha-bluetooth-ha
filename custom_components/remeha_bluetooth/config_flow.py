@@ -269,6 +269,12 @@ class RemehaOptionsFlow(OptionsFlowWithReload):
             ]
         avail_set = {opt["value"] for opt in extra_options}
         saved = None if reset else opts.get(CONF_EXTRAS)
+        placeholder = " (niet geladen)" if use_nl else " (not loaded)"
+        if not has_disc and saved:
+            for k in saved:
+                if isinstance(k, str) and k.startswith("r_") and k not in avail_set:
+                    extra_options.append(SelectOptionDict(value=k, label=f"{k}{placeholder}"))
+                    avail_set.add(k)
         chosen = [k for k in (saved or default_keys(MODE_ADVANCED)) if k in avail_set]
         schema: dict = {
             vol.Optional(CONF_EXTRAS, default=chosen): SelectSelector(SelectSelectorConfig(
@@ -297,6 +303,11 @@ class RemehaOptionsFlow(OptionsFlowWithReload):
             ]
             ctl_set = {c.key for c in controls}
             saved_c = None if reset else opts.get(CONF_CONTROLS)
+            if not has_disc and saved_c:
+                for k in saved_c:
+                    if isinstance(k, str) and k.startswith("m_") and k not in ctl_set:
+                        ctl_options.append(SelectOptionDict(value=k, label=f"{k}{placeholder}"))
+                        ctl_set.add(k)
             chosen_c = [k for k in (saved_c or default_control_keys(MODE_ADVANCED)) if k in ctl_set]
             schema[vol.Optional(CONF_CONTROLS, default=chosen_c)] = SelectSelector(
                 SelectSelectorConfig(options=ctl_options, multiple=True,

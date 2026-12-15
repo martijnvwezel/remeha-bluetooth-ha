@@ -123,3 +123,63 @@ async def test_ehc07_discovery_options_entities_cache_and_refresh(hass):
         assert s.read_menu.await_count == 2
         assert resp["descriptors"] == len(EHC07_MENU)
         assert resp["granted_level"] == 4
+
+
+async def test_preserve_saved_selections_on_failed_discovery_and_domain_migration(hass):
+    # Pre-register a stale number entity for m_3687_1 (DP440 before u8 -> time10 change)
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=ADDR, title="Heat pump",
+        data={"address": ADDR, "pin": "123456", "model": "EHC-07"},
+        options={
+            "mode": "advanced",
+            "allow_write": True,
+            "extras": ["r_232f_0"],
+            "controls": ["m_232f_0", "m_3687_1"],
+        },
+    )
+    entry.add_to_hass(hass)
+    reg = er.async_get(hass)
+    stale_num = reg.async_get_or_create("number", DOMAIN, f"{ADDR}_m_3687_1", config_entry=entry)
+
+    # Discovery fails (returns None): stale number stays preserved and options flow keeps placeholders
+    client, s_fail = _mock_session(menu=None)
+    with patch("custom_components.remeha_bluetooth.coordinator.async_open_session",
+               AsyncMock(return_value=(client, s_fail))):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert reg.async_get(stale_num.entity_id) is not None
+
+        r = await hass.config_entries.options.async_init(entry.entry_id)
+        r = await hass.config_entries.options.async_configure(
+            r["flow_id"], {"mode": "advanced", "allow_write": True, "reset_selection": False}
+        )
+        schema = {str(k): v for k, v in r["data_schema"].schema.items()}
+        assert "r_232f_0" in {o["value"] for o in schema["extras"].config["options"]}
+        assert "m_232f_0" in {o["value"] for o in schema["controls"].config["options"]}
+        r = await hass.config_entries.options.async_configure(
+            r["flow_id"],
+            {"extras": ["r_232f_0"], "controls": ["m_232f_0", "m_3687_1"]},
+        )
+        assert r["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+        assert "r_232f_0" in entry.options["extras"]
+        assert "m_232f_0" in entry.options["controls"]
+
+        # Explicit reset omits unresolved placeholders
+        r = await hass.config_entries.options.async_init(entry.entry_id)
+        r = await hass.config_entries.options.async_configure(
+            r["flow_id"], {"mode": "advanced", "allow_write": True, "reset_selection": True}
+        )
+        schema_r = {str(k): v for k, v in r["data_schema"].schema.items()}
+        assert "r_232f_0" not in {o["value"] for o in schema_r["extras"].config["options"]}
+        hass.config_entries.options.async_abort(r["flow_id"])
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    # Once discovery succeeds, stale number.m_3687_1 is removed and replaced by time.m_3687_1
+    client2, s_ok = _mock_session()
+    with patch("custom_components.remeha_bluetooth.coordinator.async_open_session",
+               AsyncMock(return_value=(client2, s_ok))):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert reg.async_get(stale_num.entity_id) is None
+        assert reg.async_get_entity_id("time", DOMAIN, f"{ADDR}_m_3687_1") is not None

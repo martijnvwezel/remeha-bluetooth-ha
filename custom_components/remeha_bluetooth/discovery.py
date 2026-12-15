@@ -230,9 +230,7 @@ def _filter_options(
     items = list(options.items())
     if bounds is not None:
         lo, hi = bounds
-        filtered = [(k, v) for k, v in items if lo <= k <= hi]
-        if filtered:
-            items = filtered
+        items = [(k, v) for k, v in items if lo <= k <= hi]
     return {k: v[:_MAX_STATE_LEN] for k, v in items} or None
 
 
@@ -286,11 +284,24 @@ def _resolve_from_v1(desc: P.MenuDescriptor) -> _Resolved | None:
     )
 
 
+def _matches_wire_width(dtype: str, data_len: int) -> bool:
+    if data_len == 0:
+        return True
+    if dtype in _INT_SPEC:
+        return data_len == _INT_SPEC[dtype][0]
+    if dtype == "enum":
+        return data_len in (1, 2)
+    if dtype == "time10":
+        return data_len == 1
+    return True
+
+
 def _resolve_descriptor(desc: P.MenuDescriptor) -> _Resolved | None:
     obj = (desc.index, desc.sub)
     ctl = _MENU_BY_OBJ.get(obj) or _CURATED_CTL_BY_OBJ.get(obj)
     if ctl is not None:
-        return _resolve_from_control(desc, ctl)
+        resolved = _resolve_from_control(desc, ctl)
+        return resolved if _matches_wire_width(resolved.dtype, desc.data_len) else None
     return _resolve_from_v1(desc)
 
 
@@ -439,9 +450,17 @@ def build_discovered_menu(
             continue
 
         if _is_time10(res.dtype, res.raw_unit, bounds) and desc.data_len in (0, 1):
+            if bounds is not None:
+                lo = max(0, bounds[0])
+                hi = min(143, bounds[1])
+                if lo > hi:
+                    lo, hi = 0, 143
+            else:
+                lo, hi = 0, 143
+            step = max(desc.step_raw, 1)
             controls.append(Control(
                 f"m_{desc.index:04x}_{desc.sub}", name_en, name_nl, res.code,
-                desc.index, desc.sub, "time10", 1, None, 0, 143, 1,
+                desc.index, desc.sub, "time10", 1, None, lo, hi, step,
                 config=True, level="advanced", generated=True,
             ))
         elif res.dtype == "enum" and desc.data_len in (0, 1, 2):

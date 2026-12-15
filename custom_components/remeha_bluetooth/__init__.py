@@ -163,20 +163,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: RemehaConfigEntry) -> bo
             if isinstance(k, str) and k.startswith(("m_", "r_"))
         }
     )
-    _remove_unused_entities(
-        hass, entry,
-        {e.key for e in coordinator.extras} | {c.key for c in coordinator.controls}
-        | set(coordinator.time_programs) | ({THERMOSTAT_KEY} if coordinator.climate else set())
-        | ({LEGIONELLA_OVERDUE_KEY} if coordinator.legionella_overdue else set())
-        | preserve_unloaded,
-    )
+    active_domains: dict[str, set[str]] = {}
+    for e in coordinator.extras:
+        active_domains.setdefault(e.key, set()).add("binary_sensor" if e.binary else "sensor")
+    for c in coordinator.controls:
+        active_domains.setdefault(c.key, set()).add(c.platform)
+    for k in coordinator.time_programs:
+        active_domains.setdefault(k, set()).add("sensor")
+    if coordinator.climate:
+        active_domains.setdefault(THERMOSTAT_KEY, set()).add("climate")
+    if coordinator.legionella_overdue:
+        active_domains.setdefault(LEGIONELLA_OVERDUE_KEY, set()).add("binary_sensor")
+    _remove_unused_entities(hass, entry, active_domains, preserve_unloaded)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-def _remove_unused_entities(hass: HomeAssistant, entry: ConfigEntry, active: set[str]) -> None:
-    """Drop optional entities the user switched off, so no 'unavailable' leftovers."""
+def _remove_unused_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    active_domains: dict[str, set[str]],
+    preserve_any_domain: set[str] | frozenset[str] = frozenset(),
+) -> None:
+    """Drop optional or migrated entities no longer active in their domain."""
     registry = er.async_get(hass)
     prefix = f"{entry.data[CONF_ADDRESS]}_"
     for ent in er.async_entries_for_config_entry(registry, entry.entry_id):
@@ -184,8 +194,10 @@ def _remove_unused_entities(hass: HomeAssistant, entry: ConfigEntry, active: set
         known = (key in BY_KEY or key in CONTROLS_BY_KEY or key in MENU_CONTROLS_BY_KEY
                  or key in TIME_PROGRAMS or key in (THERMOSTAT_KEY, LEGIONELLA_OVERDUE_KEY)
                  or key.startswith(("m_", "r_")))
-        if known and key not in active:
-            registry.async_remove(ent.entity_id)
+        if known and key not in preserve_any_domain:
+            ent_domain = ent.entity_id.partition(".")[0]
+            if ent_domain not in active_domains.get(key, ()):
+                registry.async_remove(ent.entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RemehaConfigEntry) -> bool:

@@ -339,6 +339,44 @@ def test_read_value_not_clamped_by_descriptor_bounds():
     assert C.decode(ex, (3546).to_bytes(2, "little")) == 3.546
 
 
+def test_review_edge_cases():
+    # 1. Enum bounds excluding all known options (AP002 has {0, 1}) -> omit writable, keep read-only
+    ex, ct = D.build_discovered_menu([
+        P.MenuDescriptor(2, 0x3002, 0, 1, 2, 3, 1, 0),
+    ], model="EHC-07")
+    assert any(e.key == "r_3002_0" for e in ex)
+    assert not any(c.key == "m_3002_0" for c in ct)
+
+    # 2. Matched codec wire-width mismatch omits BOTH read-only and writable entities
+    ex_w, ct_w = D.build_discovered_menu([
+        P.MenuDescriptor(2, 0x232F, 0, 2, 0, 60, 1, 0),    # HP047 u8 advertised as 2B
+        P.MenuDescriptor(2, 0x3002, 0, 4, 0, 1, 1, 0),     # AP002 enum advertised as 4B
+        P.MenuDescriptor(2, 0x235E, 0, 2, 0, 143, 1, 0),   # HP094 time10 advertised as 2B
+    ], model="EHC-16")
+    assert ex_w == () and ct_w == ()
+
+    # 3. Discovered time10 preserves bounds and step and enforces them on encode()
+    _ex_t, ct_t = D.build_discovered_menu([
+        P.MenuDescriptor(2, 0x3687, 1, 1, 36, 132, 6, 0),  # DP440: 06:00..22:00, step 60 min
+    ], model="EHC-16")
+    dp440 = ct_t[0]
+    assert (dp440.min, dp440.max, dp440.step) == (36, 132, 6)
+    assert dp440.encode(dt.time(6, 0)) == bytes([36])
+    assert dp440.encode(dt.time(7, 0)) == bytes([42])
+    assert dp440.encode(dt.time(22, 0)) == bytes([132])
+    for bad_time in (dt.time(0, 0), dt.time(5, 50), dt.time(22, 10), dt.time(6, 10)):
+        with pytest.raises(ValueError):
+            dp440.encode(bad_time)
+
+    # Midnight-only generated time10 (0..0) stays strictly 00:00
+    _ex_m, ct_m = D.build_discovered_menu([
+        P.MenuDescriptor(2, 0x3687, 1, 1, 0, 0, 1, 0),
+    ], model="EHC-16")
+    assert ct_m[0].encode(dt.time(0, 0)) == b"\x00"
+    with pytest.raises(ValueError):
+        ct_m[0].encode(dt.time(0, 10))
+
+
 class MenuGateway:
     """Fake gateway implementing auth ACK granted level, 0x502C/D, and 0x502B."""
 
@@ -508,6 +546,7 @@ if __name__ == "__main__":
     test_build_discovered_menu_read_and_write()
     test_format_generated_label()
     test_read_value_not_clamped_by_descriptor_bounds()
+    test_review_edge_cases()
     test_refresh_menu_translation_keys()
     asyncio.run(test_session_read_menu_negotiates_retries_and_respects_level())
     asyncio.run(test_session_read_menu_missing_and_timeout())
